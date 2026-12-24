@@ -1,0 +1,1858 @@
+/** DSH conversation extensions. Draft quotes are the source of truth for response annotations. */
+window.__ModuleLoader__.load({
+  id: 'dsh-chat-extras',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const NS = 'chatExtras'
+    const zh = {
+      ask: '在侧边聊天中提问',
+      failed: '创建侧边对话失败',
+      annotate: '添加到对话', selected: '所选文本：', comment: '评论：', save: '添加到草稿',
+      busy: '暂时不能修改草稿，请稍后重试。', editNote: '编辑评论', manage: '管理注释', locate:'定位原文',notFound:'请先加载对应的原文，再点选文定位。',oneNote:'条注释', manyNotes:'条注释',
+      editMessage: '编辑消息', resend: '发送', cutHint: '发送后将替换此条及后续对话', editFailed: '未能重发，请检查会话后重试。',
+      attach:'添加图片或文件', restartForFiles:'请完全退出并重开 DSH 后再添加附件。', uploading:'上传中', uploadFailed:'上传失败，请重试或移除附件。', directory:'请选择文件，不支持添加文件夹。', fileUnavailable:'无法读取文件，请从本机选择。', imageModel:'当前模型不支持图片，请移除图片或切换模型。',
+      image:'图片', quote:'引用', body:'输入消息…', cannotEdit: '仅能编辑当前会话中独立开轮且格式受支持的提问。',
+      newSide: '新建侧边聊天', newSideDesc: '用空白侧聊替换当前标签，旧会话保留', addSide: '添加到当前侧聊',
+      mainNotes:'主聊', sideNotes:'侧聊', mainGroup:'主聊注释', sideGroup:'侧聊注释', fromSide: '来自侧聊', fromMain: '主对话', noMain: '主对话不可用，请返回原主对话后再试。',
+      editingBusy: '此会话正在运行、已暂停或有待处理消息，请稍后重试。', stale: '会话已更新，请关闭后重新选择消息。',
+      editHint: '在当前会话重发。此条及后续对话将从聊天和模型上下文中移除，保留原始记录，不回退文件。',
+      applyNote:'保存评论', stageNote:'应用到原消息', sendLater:'仅修改评论，需在原消息确认发送',
+      commentPlaceholder: '添加可选评论…', commentToMain:'添加评论到主对话…', commentToSide:'添加评论到侧聊…',
+      cancel: '取消',
+      addBack: '加回主对话',
+      rewind: '撤回对话',
+      rewindDesc: '回退对话到某条消息之前',
+      rewindTitle: '撤回对话到…',
+      rewindEmpty: '当前没有可撤回的消息',
+      rewindDone: '已撤回',
+      remove: '删除',
+      removeAll: '全部移除',
+      sessions: '会话浏览器',
+      sessionsDesc: '在侧边栏浏览并打开任意会话',
+      sessionsTitle: '会话',
+      sessionsEmpty: '还没有会话',
+      sessionPin: '固定',
+      sessionUnpin: '取消固定',
+      sessionPinned: '已固定',
+    }
+    const en = {
+      ask: 'Ask in side chat',
+      failed: 'Could not open the side chat',
+      annotate: 'Add to chat', selected: 'Selected text:', comment: 'Comment:', save: 'Add to draft',
+      busy: 'The draft is unavailable. Please try again.', editNote: 'Edit comment', manage: 'Manage annotations', locate:'Show in chat',notFound:'Load the original message, then select the text again.',oneNote:'annotation', manyNotes:'annotations',
+      editMessage: 'Edit message', resend: 'Send', cutHint: 'Replaces this and subsequent turns', editFailed: 'Could not resend. Check your chat and retry.',
+      attach:'Add images or files', restartForFiles:'Restart DSH before adding attachments.', uploading:'Uploading', uploadFailed:'Upload failed. Retry or remove the attachment.', directory:'Choose files, not a folder.', fileUnavailable:'File unavailable. Choose a local file.', imageModel:'This model does not support images. Remove them or change models.',
+      image:'Image', quote:'Quote', body:'Message…', cannotEdit: 'Only supported prompts starting a turn in this chat can be edited.',
+      newSide:'New side chat', newSideDesc:'Replace the side tab with a blank chat and keep the old session', addSide:'Add to this side chat',
+      mainNotes:'Main', sideNotes:'Side', mainGroup:'Main notes', sideGroup:'Side notes', fromSide:'From side chat', fromMain:'Main chat', noMain:'Return to the original main chat and try again.',
+      editingBusy:'Finish or resume the current turn and clear the queue first.', stale:'Chat changed. Reopen the message to edit it.',
+      editHint: 'Resend in this chat. This and later turns leave the chat and model context. The event log and files are retained.',
+      applyNote:'Save comment', stageNote:'Apply to message', sendLater:'Review and send from the original message',
+      commentPlaceholder: 'Add an optional comment…', commentToMain:'Add a comment to the main chat…', commentToSide:'Add a comment to the side chat…',
+      cancel: 'Cancel',
+      addBack: 'Add back to main chat',
+      rewind: 'Rewind',
+      rewindDesc: 'Roll the conversation back to before a message',
+      rewindTitle: 'Rewind conversation to…',
+      rewindEmpty: 'No messages to rewind to',
+      rewindDone: 'Rewound',
+      remove: 'Remove',
+      removeAll: 'Remove all',
+      sessions: 'Sessions',
+      sessionsDesc: 'Browse and open any session from the sidebar',
+      sessionsTitle: 'Sessions',
+      sessionsEmpty: 'No sessions yet',
+      sessionPin: 'Pin',
+      sessionUnpin: 'Unpin',
+      sessionPinned: 'Pinned',
+    }
+
+    /** The resource address the official sidechat plugin uses for a child session. */
+    const sidechatAddress = id => 'dsh-resource://sidechat/session/' + encodeURIComponent(id)
+
+    return {
+      name: 'chat-extras',
+      inject: ['slots', 'locale', 'fileUpload', 'sessions', 'uiConversation', 'conversation', 'sidebarRight', 'sidebarRightTabs', 'commandUi', 'uiWorkspace', 'workspaces'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'chat-extras: dictionaries')
+
+        // ── /rewind ──────────────────────────────────────────────────────
+        let rewindState = null
+        const rewindSubs = new Set()
+        const setRewind = value => {
+          rewindState = value
+          for (const fn of rewindSubs) fn()
+        }
+        const rewindStore = {
+          subscribe: fn => { rewindSubs.add(fn); return () => rewindSubs.delete(fn) },
+          getSnapshot: () => rewindState,
+        }
+
+        async function openRewind(sessionId) {
+          try {
+            const response = await fetch('/chat-extras/api/candidates?sessionId=' + encodeURIComponent(sessionId))
+            const data = await response.json()
+            if (!data.ok) throw new Error(data.error || 'candidates failed')
+            setRewind({ sessionId, candidates: data.candidates })
+          } catch (error) {
+            console.warn('[dsh-chat-extras] rewind candidates failed', error)
+          }
+        }
+
+        async function doRewind(sessionId, seq, text) {
+          try {
+            const response = await fetch('/chat-extras/api/rewind', {
+              method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ sessionId, seq }),
+            })
+            const data = await response.json()
+            if (!data.ok) throw new Error(data.error || 'rewind failed')
+            // Claude Code's textForResubmit: put the rewound prompt back into
+            // the composer so it can be edited and re-sent.
+            try {
+              if (typeof text === 'string' && text !== '') {
+                const actx = ctx.sessions.scope(sessionId)
+                if (actx !== undefined) {
+                  const input = ctx.get('conversation').input.for(actx)
+                  input.setDraft(text)
+                  input.focus()
+                }
+              }
+            } catch (error) { console.warn('[dsh-chat-extras] rewind: setDraft failed', error) }
+            setRewind(null)
+          } catch (error) {
+            console.warn('[dsh-chat-extras] rewind failed', error)
+          }
+        }
+
+        function RewindPicker(props) {
+          const state = React.useSyncExternalStore(rewindStore.subscribe, rewindStore.getSnapshot)
+          if (state === null) return null
+          const { candidates } = state
+          if (state.picked !== undefined) {
+            return h('div', {
+              'data-chat-extras-rewind': '',
+              style: { position: 'fixed', inset: 0, zIndex: 2147483000, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+              onClick: event => { if (event.target === event.currentTarget) setRewind({ ...state, picked: undefined }) },
+              onKeyDown: event => { if (event.key === 'Escape') setRewind({ ...state, picked: undefined }) },
+            }, h('div', { style: { width: '520px', background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', borderRadius: '12px', padding: '12px', boxShadow: 'var(--dsw-shadow-lv3)' } }, [
+              h('div', { key: 't', style: { fontWeight: '600', marginBottom: '8px' } }, '确认要回退到这条消息之前吗？'),
+              h('div', { key: 'q', style: { whiteSpace: 'pre-wrap', maxHeight: '40vh', overflow: 'auto', opacity: 0.85, padding: '8px', borderRadius: '8px', background: 'var(--dsw-alias-interactive-bg-hover)' } }, state.picked.title),
+              h('div', { key: 'w', style: { opacity: 0.6, fontSize: '11px', margin: '8px 0' } }, '撤回会截断对话、把原文放回输入框，并把 agent 改过的文件恢复到当时（仅 2MiB 内、经文件工具改的；bash 改动不算）。'),
+              h('div', { key: 'b', style: { display: 'flex', gap: '8px', justifyContent: 'flex-end' } }, [
+                h('button', { key: 'c', type: 'button', onClick: () => setRewind({ ...state, picked: undefined }) }, '返回'),
+                h('button', { key: 'ok', type: 'button', 'data-chat-extras-rewind-confirm': '', onClick: () => doRewind(state.sessionId, state.picked.seq, state.picked.text) }, '撤回并编辑'),
+              ]),
+            ]))
+          }
+          return h('div', {
+            'data-chat-extras-rewind': '',
+            style: { position: 'fixed', inset: 0, zIndex: 2147483000, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+            onClick: event => { if (event.target === event.currentTarget) setRewind(null) },
+            onKeyDown: event => { if (event.key === 'Escape') setRewind(null) },
+          }, h('div', {
+            style: { width: '520px', maxHeight: '70vh', overflow: 'auto', background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', borderRadius: '12px', padding: '12px', boxShadow: 'var(--dsw-shadow-lv3)' },
+          }, [
+            h('div', { key: 'title', style: { fontWeight: '600', marginBottom: '8px' } }, props.t('rewindTitle')),
+            candidates.length === 0 ? h('div', { key: 'empty' }, props.t('rewindEmpty')) : null,
+            ...candidates.map(c => h('button', {
+              key: c.seq, type: 'button', 'data-chat-extras-rewind-item': String(c.seq),
+              onClick: () => setRewind({ ...state, picked: c }),
+              style: { display: 'block', width: '100%', textAlign: 'left', padding: '8px', marginBottom: '4px', borderRadius: '8px', border: 'none', background: 'var(--dsw-alias-interactive-bg-hover)', color: 'inherit', cursor: 'pointer', fontFamily: 'var(--dsw-font-family)', fontSize: 'var(--dsw-font-xs-13)' },
+            }, [h('div', { key: 't', style: { fontWeight: '500' } }, c.title), h('div', { key: 'x', style: { opacity: 0.6, fontSize: '11px' } }, '#' + c.seq)]))
+          ]))
+        }
+
+        // Keep the full quote in the DSH draft. The dock, editor and marks are views
+        // of that draft, never a second list to synchronize after send/undo/delete.
+        const { createPortal } = require('react-dom')
+        const { Tooltip, IconNewChatOutlineRegular, IconPaperclipOutlineRegular, IconCheckOutlineMedium, FileTypeIcon, fileExtension, fileSizeText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
+        // Lucide 0.468.0, ISC. See docs/LUCIDE-LICENSE.txt.
+        const icons = {"pencil":[["path",{"d":"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z","key":"1a8usu"}],["path",{"d":"m15 5 4 4","key":"1mk7zo"}]],"arrow-up":[["path",{"d":"m5 12 7-7 7 7","key":"hav0vg"}],["path",{"d":"M12 19V5","key":"x0mq9r"}]],"trash-2":[["path",{"d":"M3 6h18","key":"d0wm0j"}],["path",{"d":"M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6","key":"4alrt4"}],["path",{"d":"M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2","key":"v07s0e"}],["line",{"x1":"10","x2":"10","y1":"11","y2":"17","key":"1uufr5"}],["line",{"x1":"14","x2":"14","y1":"11","y2":"17","key":"xtxkd"}]],"ellipsis":[["circle",{"cx":"12","cy":"12","r":"1","key":"41hilf"}],["circle",{"cx":"19","cy":"12","r":"1","key":"1wjl8i"}],["circle",{"cx":"5","cy":"12","r":"1","key":"1pcz8c"}]],"message-square-text":[["path",{"d":"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z","key":"1lielz"}],["path",{"d":"M13 8H7","key":"14i4kc"}],["path",{"d":"M17 12H7","key":"16if0g"}]],"x":[["path",{"d":"M18 6 6 18","key":"1bl5f8"}],["path",{"d":"m6 6 12 12","key":"d8bk6v"}]]}
+        function icon(name, size = 15) {
+          return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+            icons[name].map(([tag, attrs]) => h(tag, attrs)))
+        }
+        const inputFor = id => {
+          const scope = ctx.sessions.scope(id)
+          return scope && ctx.get('conversation').input.for(scope)
+        }
+        const bodyPortal = el => createPortal(el, document.body)
+        const clamp = (x, low, high) => Math.max(low, Math.min(x, high))
+        const rootFor = id => [...document.querySelectorAll(`[data-conversation-content][data-conversation-session="${CSS.escape(id)}"]`)]
+          .find(el => el.getClientRects().length && !el.closest('[inert],[hidden]'))
+        const noteMeta = q => /^注释 · ([a-f0-9-]+)(?: · (back|side|main|forward) · ([^\s]+))?$/.exec(q.summary?.detail || '')
+        const markId = q => noteMeta(q)?.[1]
+        const format = text => text.split('\n').map(line => '> ' + line).join('\n')
+        const noteText = (text, comment, route) => (route === 'back' ? '来自侧聊 · 所选文本：' : route === 'forward' ? '来自主聊 · 所选文本：' : '所选文本：') + text + (comment ? '\n用户评论：' + comment : '')
+        // v0.3.0 put one bare native quote at the start of a new side draft.
+        // Adapt its display only. Do not rewrite saved drafts on mount or reload.
+        function noteDraft(input, sessionId, embedded) {
+          const draft = input?.draftSnapshot
+          const first = draft?.quotes?.[0]
+          if (!embedded || !first || first.offset !== 0 || first.summary != null || !first.text?.trim() ||
+              !ctx.sessions.binding(sessionId)?.session.getSnapshot().blank) return draft
+          const summary = { body:first.text, label:'', title:'所选文本：', detail:`注释 · 0 · side · ${sessionId}` }
+          return {...draft, quotes:[{...first,summary}, ...draft.quotes.slice(1)]}
+        }
+        function notes(draft) {
+          return (draft?.quotes || []).filter(markId).map((q, i) => ({
+            id: markId(q), n: i + 1, text: q.summary.body, comment: q.summary.label,
+            route: noteMeta(q)?.[2] || 'main', sourceId: noteMeta(q)?.[3],
+          }))
+        }
+        // DSH 0.3.0-rc.4 exposes its semantic snapshot on the session input shell.
+        // Refuse mutations when the host cannot preserve structured references.
+        function changeNotes(input, id, comment, sessionId) {
+          const draft = noteDraft(input, sessionId, isSide(rootFor(sessionId)))
+          if (!draft || input.state.getSnapshot().phase !== 'plain' || !Array.isArray(draft.references)) return false
+          let text = '', cursor = 0, changed = false
+          const quotes = [], references = []
+          const refs = new Set(draft.references)
+          const spans = [...draft.references, ...(draft.quotes || [])].sort((a,b) => a.offset - b.offset)
+          for (const span of spans) {
+            if (span.offset < cursor) return false
+            text += draft.text.slice(cursor, span.offset)
+            const offset = text.length
+            cursor = span.offset + span.length
+            const value = draft.text.slice(span.offset, cursor)
+            const key = markId(span)
+            if (key && (id instanceof Set ? id.has(key) : key===id)) {
+              if (value !== format(span.text)) return false
+              changed = true
+              if (comment === undefined) {
+                if (draft.text[cursor] === ' ') cursor++
+                continue
+              }
+              const raw = noteText(span.summary.body, comment, noteMeta(span)?.[2])
+              const encoded = format(raw)
+              quotes.push({ ...span, offset, length: encoded.length, text: raw, summary: { ...span.summary, label: comment } })
+              text += encoded
+            } else {
+              const group = refs.has(span) ? references : quotes
+              group.push({ ...span, offset })
+              text += value
+            }
+          }
+          if (!changed) return false
+          input.setDraft({ ...draft, text: text + draft.text.slice(cursor), references, quotes })
+          return true
+        }
+
+        // Store only stable node identity and offsets. No transcript copies in storage.
+        const anchors = new Map()
+        const MAX_ANCHORS = 400
+        // Persist coordinates only, not selected text or comments. Read old
+        // tab-local entries on demand and promote them to the bounded cache.
+        function storePosition(key,value,list) {
+          for(const area of ['localStorage','sessionStorage']) {
+            try {
+              const storage=window[area]
+              const keys=JSON.parse(storage.getItem(list)||'[]').filter(k=>k!==key)
+              keys.push(key)
+              while(keys.length>MAX_ANCHORS) storage.removeItem(keys.shift())
+              storage.setItem(list,JSON.stringify(keys))
+              storage.setItem(key,JSON.stringify(value))
+              return
+            } catch {}
+          }
+        }
+        function readPosition(key,list) {
+          for(const area of ['localStorage','sessionStorage']) {
+            try {
+              const data=JSON.parse(window[area].getItem(key))
+              if(!data) continue
+              if(area==='sessionStorage') storePosition(key,data,list)
+              return data
+            } catch {}
+          }
+          return null
+        }
+        const anchorList='dsh.chat-extras.anchors.v2', sentList='dsh.chat-extras.sent.v2'
+        function remember(id,anchor) {
+          if(!anchor || !id || id==='0') return
+          anchors.set(id,anchor)
+          if(anchors.size>MAX_ANCHORS) anchors.delete(anchors.keys().next().value)
+          storePosition('dsh.note.'+id,anchor,anchorList)
+        }
+        function anchorOf(id) {
+          if(!id || id==='0') return null
+          return anchors.get(id) || readPosition('dsh.note.'+id,anchorList)
+        }
+        function capture() {
+          const selection = window.getSelection()
+          if (!selection?.rangeCount || selection.isCollapsed) return null
+          const range = selection.getRangeAt(0).cloneRange()
+          const start = range.startContainer
+          const source = (start.nodeType === 1 ? start : start.parentElement)?.closest('[data-text-interaction-source]')
+          const node = source?.closest('[data-chat-node-key]')
+          if (!node) return null
+          const prefix = document.createRange()
+          prefix.selectNodeContents(source)
+          prefix.setEnd(start, range.startOffset)
+          const from = prefix.toString().length
+          const selected=range.toString().trim(), value=source.textContent
+          let occurrence=0
+          if(selected) for(let i=value.indexOf(selected);i>=0 && i<from;i=value.indexOf(selected,i+1)) occurrence++
+          return { occurrence,key: node.dataset.chatNodeKey, part: node.dataset.chatGroupPart, index: [...node.querySelectorAll('[data-text-interaction-source]')].indexOf(source), from, to: from + range.toString().length }
+        }
+        function locate(root, anchor, text) {
+          if (!root || !anchor) return null
+          const node = [...root.querySelectorAll(`[data-chat-node-key="${CSS.escape(anchor.key)}"]`)].find(el => el.dataset.chatGroupPart === anchor.part)
+          const source = node?.querySelectorAll('[data-text-interaction-source]')[anchor.index]
+          if (!source || !source.getClientRects().length) return null
+          return rangeAt(source,anchor.from,anchor.to,text)
+        }
+        function rangeAt(source,from,to,text) {
+          const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT)
+          const range = document.createRange()
+          let offset = 0, started = false, item
+          while ((item = walker.nextNode())) {
+            const end = offset + item.length
+            if (!started && from < end) {
+              range.setStart(item, from - offset)
+              started = true
+            }
+            if (started && to <= end) {
+              range.setEnd(item, to - offset)
+              // Never fall back to the first occurrence of a repeated sentence.
+              const clean = s => s.replace(/\s/g, '')
+              return clean(range.toString()) === clean(text) ? range : null
+            }
+            offset = end
+          }
+          return null
+        }
+        function bounds(root) {
+          if (!root) return { left: 0, right: innerWidth, top: 0, bottom: innerHeight }
+          const box = (root.querySelector('[data-conversation-scroll]') || root).getBoundingClientRect()
+          const composer = root.querySelector('[data-composer-card]')?.getBoundingClientRect()
+          return { left: Math.max(0, box.left), right: Math.min(innerWidth, box.right), top: Math.max(0, box.top), bottom: Math.min(innerHeight, box.bottom, composer?.top || Infinity) }
+        }
+        function watchLayout(root, callback, invalidate) {
+          let frame = 0
+          const tick = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; callback() }) }
+          const resize = new ResizeObserver(tick)
+          const mutations = new MutationObserver(changes=>{invalidate?.(changes);tick()})
+          if (root) {
+            resize.observe(root)
+            for (const el of root.querySelectorAll('[data-composer-card],[data-chat-following-tail],[data-conversation-scroll]')) resize.observe(el)
+            mutations.observe(root, { childList: true, subtree: true, characterData: true })
+          }
+          window.addEventListener('scroll', tick, true)
+          window.addEventListener('resize', tick)
+          callback()
+          return () => {
+            resize.disconnect(); mutations.disconnect(); cancelAnimationFrame(frame)
+            window.removeEventListener('scroll', tick, true); window.removeEventListener('resize', tick)
+          }
+        }
+        function outside(ref, close, trigger) {
+          const down = e => {
+            if(ref.current?.hasAttribute('data-sent') && e.target.closest?.('.ce-mark[data-mode=sent]')) return
+            if (!ref.current?.contains(e.target) && !trigger?.current?.contains(e.target)) close()
+          }
+          const esc = e => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); close() } }
+          document.addEventListener('pointerdown', down, true)
+          document.addEventListener('keydown', esc, true)
+          return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', esc, true) }
+        }
+        const highlightSets = new Map()
+        function highlight(owner, ranges, back=false) {
+          if (!window.CSS?.highlights || !window.Highlight) return
+          if (ranges.length) highlightSets.set(owner, {ranges,back})
+          else highlightSets.delete(owner)
+          for (const [name, isBack] of [['dsh-chat-notes',false],['dsh-return-notes',true]]) {
+            const values=[...highlightSets.values()].filter(v=>v.back===isBack).flatMap(v=>v.ranges)
+            if(values.length) CSS.highlights.set(name,new Highlight(...values))
+            else CSS.highlights.delete(name)
+          }
+        }
+        let pending = null
+        const subs = new Set()
+        function show(value) { pending = value; for (const fn of subs) fn() }
+        const subscribe = fn => { subs.add(fn); return () => subs.delete(fn) }
+        const snapshot = () => pending
+        function AnnotationComposer({ t }) {
+          const state = React.useSyncExternalStore(subscribe, snapshot)
+          return h(React.Fragment,null,h(MarkerLayer,{t,editing:!!state}),state && bodyPortal(h(CommentBox,{key:state.id,state,t})))
+        }
+        function putNote(input, state, body, t) {
+          if (!input?.draftSnapshot || input.state.getSnapshot().phase !== 'plain') return false
+          if (state.editing) return changeNotes(input, state.id, body, state.sessionId)
+          const raw = noteText(state.text, body, state.route)
+          const summary = {
+            label: body, title: t('selected'), body: state.text,
+            detail: `注释 · ${state.id} · ${state.route} · ${state.sourceId || state.sessionId}`,
+          }
+          const draft = input.draftSnapshot
+          if(state.anchor) remember(state.id,{...state.anchor,sourceId:state.sourceId||state.sessionId})
+          // A retained caret may be in the middle of text or before an older
+          // quote. Append after the whole draft to preserve text and numbering.
+          if (state.route === 'forward' && draft.text.length) {
+            if (draft.command || !input.canInsertReferences()) return false
+            const encoded = format(raw)
+            const quote = {offset:draft.text.length,length:encoded.length,text:raw,summary}
+            input.setDraft({...draft,text:draft.text + encoded + ' ',quotes:[...(draft.quotes || []),quote]})
+            return true
+          }
+          return input.insertQuote(raw,summary)
+        }
+        const crossesPanes = route => route === 'forward' || route === 'back'
+        function CommentBox({ state, t }) {
+          const [comment, setComment] = React.useState(state.comment || '')
+          const [saving, setSaving] = React.useState(false)
+          const savingRef = React.useRef(false)
+          const [error, setError] = React.useState('')
+          const box = React.useRef(null), field = React.useRef(null)
+          React.useLayoutEffect(() => {
+            const origin = rootFor(state.sourceId || state.sessionId)
+            const root = origin?.getClientRects().length && (state.route !== 'back' || isSide(origin)) ? origin : rootFor(state.sessionId)
+            const owner = Symbol()
+            const place = () => {
+              if (!root?.isConnected || !root.getClientRects().length) { if (pending===state) show(null); return }
+              const range = root === origin ? (state.sourceRange || locate(root, state.anchor, state.text)) : null
+              highlight(owner,range ? [range] : [],sideOrigin(state))
+              const rect = range?.getBoundingClientRect() || state.rect
+              const area = bounds(root)
+              const el = box.current
+              el.style.width = Math.max(1, Math.min(296, area.right - area.left - 16)) + 'px'
+              const x = (rect.left + rect.right - el.offsetWidth) / 2
+              const above = rect.top - el.offsetHeight - (state.commit ? markSize+10 : 10)
+              const y = above < area.top + 6 ? rect.bottom + (state.commit ? markSize+12 : 12) : above
+              el.style.left = clamp(x, area.left + 8, area.right - el.offsetWidth - 8) + 'px'
+              el.style.top = clamp(y, area.top + 6, area.bottom - el.offsetHeight - 6) + 'px'
+            }
+            const stop = watchLayout(root, place)
+            const resize = new ResizeObserver(place); resize.observe(box.current)
+            const dismiss = outside(box, () => { if (!savingRef.current && pending===state) show(null) })
+            field.current.focus({preventScroll:true})
+            if(state.editing) field.current.setSelectionRange(field.current.value.length,field.current.value.length)
+            return () => { stop(); resize.disconnect(); dismiss(); highlight(owner, []) }
+          }, [state])
+          async function save() {
+            if (savingRef.current || pending !== state) return
+            if (crossesPanes(state.route) && !state.editing && mainId() !== state.sessionId) { setError(t('noMain')); return }
+            const body = comment.trim()
+            if(state.commit) {
+              if(body===state.comment) {show(null);return}
+              savingRef.current=true;setSaving(true);setError('')
+              try {
+                const ok=await state.commit(body)
+                if(!ok) {setError(t(state.mode==='sent'?'cannotEdit':'busy'));return}
+                if(pending===state) show(null)
+              } catch {setError(t('editFailed'))}
+              finally {savingRef.current=false;setSaving(false)}
+              return
+            }
+            if (state.route === 'forward' && !state.editing) {
+              // Resolve the destination only on confirmation. Esc leaves the sidebar alone.
+              savingRef.current = true
+              setSaving(true); setError('')
+              try {
+                await ask(state.sourceId, input => putNote(input,state,body,t))
+                if (pending === state) show(null)
+              } catch (err) {
+                console.warn('[chat-extras] open side with note',err)
+                setError(t('failed'))
+              } finally { savingRef.current=false; setSaving(false) }
+              return
+            }
+            const input = inputFor(state.sessionId)
+            if (!putNote(input,state,body,t)) { setError(t('busy')); return }
+            show(null); input.focus()
+          }
+          const placeholder=t(state.route==='back'?'commentToMain':state.route==='forward'?'commentToSide':'commentPlaceholder')
+          return h('div', { ref:box, className:'ce ce-comment', 'data-route':state.route, 'data-chat-extras-annotation-composer':'', role:'dialog', 'aria-label':t(state.editing?'editNote':'annotate') },
+            h('textarea', { ref:field, readOnly:saving, rows:1, placeholder, value:comment, 'aria-label':placeholder,
+              onChange:e=>{setComment(e.target.value); e.target.style.height='auto'; e.target.style.height=Math.min(e.target.scrollHeight,110)+'px'},
+              onKeyDown:e=>{e.stopPropagation();if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode!==229){e.preventDefault();save()}} }),
+            h('button', {type:'button',className:'ce-up',disabled:saving,'aria-description':state.mode==='sent'?t('sendLater'):undefined,'aria-label':t(state.mode==='sent'?'stageNote':state.editing?'applyNote':'save'),onClick:save},
+              state.editing?h(IconCheckOutlineMedium,{size:16}):icon('arrow-up',14)),
+            error && h('div',{className:'ce-error',role:'alert'},error))
+        }
+
+        // The sidebar host is the main session, not the source's parent in
+        // DSH's lineage tree. A fresh side chat deliberately has no parent.
+        const mainId = () => ctx.sidebarRight.mounted.getSnapshot()
+        const isSide = root => !!root && (root.dataset.conversationVariant === 'embedded' || !!root.closest('[data-sidechat],[data-sidebar-chat]'))
+        // One side-chat destination per main session. The DSH tab inventory is
+        // authoritative even when the sidebar is collapsed or a file is active.
+        const opening = new Set()
+        const sideCache = new Map()
+        const sideKey = main => 'dsh.chat-extras.side.v1.' + main
+        function rememberSide(main, id) {
+          if (sideCache.get(main) === id) return
+          sideCache.set(main,id)
+          try { localStorage.setItem(sideKey(main),id) } catch {}
+        }
+        function savedSide(main) {
+          let id = sideCache.get(main)
+          try { id ||= localStorage.getItem(sideKey(main)) } catch {}
+          if (!id || id === main) return
+          const row = ctx.sessions.list.getSnapshot().byId[id]
+          if (!row || row.origin === 'subagent' || (row.origin === 'side' && row.parentId !== main)) return
+          if (ctx.get('workspaces')?.list.getSnapshot().archivedSessionIds?.includes(id)) return
+          return id
+        }
+        function sideTabs(main) {
+          const prefix = sidechatAddress('')
+          const rows = ctx.sidebarRight.tabsIn(main)
+          const result = []
+          for (const tab of rows) {
+            if (tab.kind !== 'sidechat' || !tab.contentId?.startsWith(prefix)) continue
+            let id
+            try { id = decodeURIComponent(tab.contentId.slice(prefix.length)) } catch { continue }
+            if (id && id !== main) result.push({ tabId:tab.id, id })
+          }
+          return result
+        }
+        function sideTarget(main, tabs = sideTabs(main)) {
+          const active = ctx.sidebarRight.active()?.id
+          const saved = savedSide(main)
+          return tabs.find(tab => tab.tabId === active) || tabs.find(tab => tab.id === saved)
+            || tabs.at(-1) || (saved ? {id:saved} : undefined)
+        }
+        function keepOnly(main, keep) {
+          // Retire tab occurrences only. Never delete or archive a session, and
+          // never touch a terminal, file or another main session's layout.
+          if (main !== mainId() || !keep?.tabId) return
+          const tabs = sideTabs(main)
+          if (!tabs.some(tab => tab.tabId === keep.tabId && tab.id === keep.id)) return
+          rememberSide(main, keep.id)
+          for (const tab of tabs) {
+            if (tab.tabId === keep.tabId) continue
+            inputFor(tab.id)?.persistCurrentDraft?.()
+            ctx.sidebarRight.closeIn(main, tab.tabId)
+          }
+        }
+        ctx.effect(() => {
+          let stopped = false, scheduled = false
+          const sync = () => {
+            if (scheduled || stopped) return
+            scheduled = true
+            queueMicrotask(() => {
+              scheduled = false
+              const main = mainId()
+              if (stopped || !main || opening.has(main)) return
+              const tabs = sideTabs(main)
+              if (tabs.length) keepOnly(main,sideTarget(main,tabs))
+            })
+          }
+          const onTabs = ctx.sidebarRight.openTabs.subscribe(sync)
+          const onMain = ctx.sidebarRight.mounted.subscribe(sync)
+          sync()
+          return () => { stopped = true; onTabs(); onMain() }
+        }, 'chat-extras: one side chat per main conversation')
+
+        async function ask(sessionId, initialize, fresh = false) {
+          const main = mainId()
+          if (!main || opening.has(main)) throw new Error('sidebar busy')
+          if (sessionId !== main && !isSide(rootFor(sessionId))) throw new Error('source no longer visible')
+          const source = ctx.sessions.list.getSnapshot().byId[main]
+          if (!source || source.origin === 'subagent') throw new Error('main session unavailable')
+          opening.add(main)
+          try {
+            const previous = sideTarget(main)
+            let id = previous?.id
+            if (fresh || !id) {
+              const workspace = ctx.get('workspaces')?.list.getSnapshot().items.find(w => w.sessionIds.includes(main))
+              id = await ctx.sessions.create(workspace ? {workspaceId:workspace.workspaceId} : {cwd:source.cwd})
+            }
+            if (!id || id === main) throw new Error('invalid side session')
+            await ctx.sessions.using(id, {source:'chatExtras',facets:{conversation:true}}, async ref => {
+              await ref.ready
+              if (mainId() !== main) throw new Error('main conversation changed')
+              const current = sideTarget(main)
+              if (current?.id !== previous?.id) throw new Error('side conversation changed')
+              if (fresh && current?.tabId) inputFor(current.id)?.persistCurrentDraft?.()
+              const placement = fresh && current?.tabId ? {replaceTab:current.tabId} : {revealIfOpened:true}
+              ctx.sidebarRight.openResourceIn(main, sidechatAddress(id), placement)
+              const tab = sideTabs(main).find(item => item.id === id)
+              if (mainId() !== main || !tab) throw new Error('sidebar did not open')
+              keepOnly(main,tab)
+              const input = inputFor(id)
+              if (!input || (initialize && !initialize(input))) throw new Error('side composer unavailable')
+              requestAnimationFrame(() => { if (mainId() === main && sideTarget(main)?.id === id) inputFor(id)?.focus() })
+            })
+          } finally { opening.delete(main) }
+        }
+        function newSide(source) {
+          if (!source) return
+          ask(source, undefined, true).catch(err => {
+            inputFor(source)?.notify('error', ctx.locale.bind(NS)('failed'))
+            console.warn('[chat-extras] new side',err)
+          })
+        }
+        // DSH rc.4 rejects duplicate command names. Preserve the registered
+        // /side descriptor and restore it on unload. Never change sessions.fork.
+        ctx.effect(() => {
+          const t = ctx.locale.bind(NS)
+          const cmd = { name:'side', label:()=>t('newSide'), description:()=>t('newSideDesc'),
+            available:()=>true, ui:{kind:'action',run:s=>newSide(s.sessionId)} }
+          const registry = ctx.commandUi.live?.contributions
+          const previous = registry?.get('side')
+          let installed
+          if (previous?.ui?.kind === 'action') {
+            installed = {...previous,...cmd}
+            registry.set('side',installed)
+          }
+          const dispose = installed ? () => {} : ctx.commandUi.register({...cmd, name:'newside'})
+          const start = e => {
+            if (!e.target.closest?.('[data-better-sidechat-new],[data-better-sidechat-quick-new],[data-sidebar-right-guide-entry="sidechat"] > button:first-child')) return
+            if (!mainId()) return
+            e.preventDefault(); e.stopPropagation(); newSide(mainId())
+          }
+          document.addEventListener('click',start,true)
+          return () => {
+            dispose(); document.removeEventListener('click',start,true)
+            if (installed && registry.get('side') === installed) registry.set('side',previous)
+          }
+        }, 'chat-extras: independent sidebar command')
+
+        function beginNote(sourceRoot, text, route, t) {
+          const selection = window.getSelection()
+          if (!text || !selection?.rangeCount || !sourceRoot) return
+          const sourceId = sourceRoot.dataset.conversationSession
+          const toMain = route === 'back'
+          const targetId = toMain ? mainId() : sourceId
+          if (!targetId || !inputFor(targetId) || (toMain && (sourceId===targetId || !rootFor(targetId)))) {
+            inputFor(sourceId)?.notify('error',t('noMain')); return
+          }
+          const rect = selection.getRangeAt(0).getBoundingClientRect()
+          const anchor = capture()
+          show({id:crypto.randomUUID(),sessionId:targetId,sourceId,route,text,anchor,rect})
+        }
+        function SelectionActions({sessionId, readText, dismiss, clearSelection, t}) {
+          const ref=React.useRef(null)
+          const [side,setSide]=React.useState(()=>isSide(rootFor(sessionId)))
+          React.useLayoutEffect(()=>{ setSide(isSide(ref.current?.closest('[data-conversation-content]') || rootFor(sessionId))) },[sessionId])
+          function choose(route) {
+            const root = ref.current?.closest('[data-conversation-content]') || rootFor(sessionId)
+            const text = readText()
+            if (text) beginNote(root,text,route,t)
+            clearSelection();dismiss()
+          }
+          return h('div',{ref,className:'ce ce-selection',onPointerDown:e=>e.preventDefault()},
+            h('button',{type:'button','data-chat-extras-annotate':'',onClick:()=>choose(side?'side':'main')},t(side?'addSide':'annotate')),
+            side ? h('button',{type:'button','data-chat-extras-add-back':'',onClick:()=>choose('back')},t('addBack'))
+                 : h('button',{type:'button','data-chat-extras-ask-side':'',onClick:()=>choose('forward')},t('ask')))
+        }
+        // Recognize only the structured quote format this plugin sends. Keep the
+        // original message untouched for copying, editing, export and the model.
+        const SENT_ID = 'chat-extras-annotations'
+        // Markdown examples in fenced code are ordinary editable body text.
+        function* quoteRuns(text) {
+          let fence
+          for(const m of text.matchAll(/^ {0,3}(?:(`{3,}|~{3,})([^\r\n]*)|>[^\r\n]*(?:\r?\n {0,3}>[^\r\n]*)*)/gm)) {
+            if(m[1]) {
+              if(!fence) fence=m[1]
+              else if(m[1].startsWith(fence) && !m[2].trim()) fence=null
+            } else if(!fence) yield m
+          }
+        }
+        function parseNotes(text) {
+          const spans = []
+          if (!text.includes('所选文本：')) return spans
+          for (const m of quoteRuns(text)) {
+            const raw = m[0].replace(/\r\n/g,'\n').replace(/^ {0,3}>[ \t]?/gm,'')
+            const header = /^(?:来自(侧聊|主聊) · )?所选文本：/.exec(raw)
+            if (!header) continue
+            const rest = raw.slice(header[0].length), sep = '\n用户评论：'
+            const at = rest.indexOf(sep)
+            const selected = at < 0 ? rest : rest.slice(0,at)
+            if (!selected.trim()) continue
+            const n = spans.length + 1
+            spans.push({start:m.index,end:m.index+m[0].length,record:{id:'sent-'+n,n,text:selected,
+              comment:at<0 ? '' : rest.slice(at+sep.length),route:header[1]==='侧聊'?'back':header[1]==='主聊'?'forward':'main'}})
+          }
+          return spans
+        }
+        const sentRule = {
+          id:SENT_ID, order:-30,
+          match(text,from) {
+            const spans = parseNotes(text)
+            const i = spans.findIndex(s=>s.start>=from)
+            if (i<0) return
+            let {start,end}=spans[i]
+            // Consume adjacent annotations in one pass. Interleaved user text
+            // remains in the host's normal renderer, including ordinary quotes.
+            for(let j=i+1;j<spans.length && /^\s*$/.test(text.slice(end,spans[j].start));j++) end=spans[j].end
+            if(i===0) return {id:SENT_ID,start,end,data:{records:spans.map(s=>s.record)}}
+            if(start-2>=from && text.slice(start-2,start)==='\n\n') start-=2
+            return {id:'text',start,end,data:{text:text.slice(start,end),display:''}}
+          },
+        }
+        // Match a real outgoing inbox ID with its submitted draft before the
+        // editor clears it. Only range coordinates and routing IDs are saved.
+        function sentKey(sessionId,id) { return 'dsh.sent-notes.'+sessionId+'.'+id }
+        function saveLocations(sessionId,id,batch) {
+          storePosition(sentKey(sessionId,id),batch.map(({id,route,sourceId,anchor})=>({id,route,sourceId,anchor:anchor||anchorOf(id)})),sentList)
+        }
+        function useSentLocations(sessionId,input) {
+          React.useEffect(()=>{
+            const feed=ctx.sessions.binding(sessionId)?.eventSource
+            if (!feed) return
+            let previous=null
+            const staged=[]
+            const stage=()=>{
+              const phase=input.state.getSnapshot().phase
+              if(phase==='sending' && previous!=='sending') {
+                const selected=notes(input.draftSnapshot)
+                if(selected.length) {
+                  staged.push(selected)
+                  if(staged.length>5) staged.shift()
+                }
+              }
+              previous=phase
+            }
+            const observe=()=>{
+              const change=feed.getSnapshot().change
+              if(change.kind!=='append'||!staged.length) return
+              for(const {event} of change.entries) {
+                const incoming=event.type==='agent/inbox/spliced' ? event.data.inserted : event.type==='user/message' ? [event.data] : []
+                for(const message of incoming || []) {
+                  if(message.source?.kind!=='user' || !message.id) continue
+                  const parsed=parseNotes(message.content.filter(b=>b.type==='text').map(b=>b.text).join('\n'))
+                  const index=staged.findLastIndex(batch=>batch.length===parsed.length && batch.every((r,i)=>
+                    r.text===parsed[i].record.text && r.comment===parsed[i].record.comment))
+                  if(index<0) continue
+                  const batch=staged.splice(index,1)[0]
+                  saveLocations(sessionId,message.id,batch)
+                }
+              }
+            }
+            const stopInput=input.state.subscribe(stage), stopFeed=feed.subscribe(observe)
+            return ()=>{stopInput();stopFeed()}
+          },[sessionId,input])
+        }
+        function sentRecords(button,records) {
+          const root=button.closest('[data-conversation-content]')
+          const key=button.closest('[data-chat-node-key]')?.dataset.chatNodeKey || ''
+          const prefix='13:input-message'
+          if(!root || !key.startsWith(prefix)) return records
+          const positionKey=sentKey(root.dataset.conversationSession,key.slice(prefix.length))
+          const meta=readPosition(positionKey,sentList)
+          return records.map((r,i)=>{
+            const stored=Array.isArray(meta) && meta.length===records.length ? meta[i] : null
+            const route=stored?.route || (isSide(root) && r.route==='main'?'side':r.route)
+            // Legacy sent-1 IDs repeat in every message. Scope repaired
+            // positions by session, stable message key and original ordinal.
+            const id=stored?.id && !/^sent-\d+$/.test(stored.id) && stored.id!=='0' ? stored.id : positionKey+':'+i
+            return {...r,id,route,sourceId:stored?.sourceId,anchor:stored?.anchor}
+          })
+        }
+        // Source (colour and numbering) is independent of the destination draft.
+        const sideOrigin=r=>r.route==='side'||r.route==='back'
+        const groupLabel=(side,n,t)=>t(side?'sideNotes':'mainNotes')+' · '+n+' '+t(n===1?'oneNote':'manyNotes')
+        function NoteGroups({records,...props}) {
+          const groups=React.useMemo(()=>{
+            const main=[],side=[]
+            for(const r of records) {
+              const group=sideOrigin(r)?side:main
+              const repeat=group.filter(other=>other.sourceId===r.sourceId && other.text===r.text).length
+              const same=other=>sideOrigin(other)===sideOrigin(r) && other.sourceId===r.sourceId
+              const total=records.filter(other=>same(other) && other.text===r.text).length
+              const context=records.find(other=>same(other) && other.text!==r.text && other.text.includes(r.text))?.text
+              group.push({...r,n:group.length+1,repeat,total,context})
+            }
+            return [main,side]
+          },[records])
+          return groups.map((group,i)=>group.length ? h(NoteGroup,{...props,key:i,records:group,side:!!i}) : null)
+        }
+        function NoteGroup({records,side,mode,t,locked,update,edit,remove}) {
+          const trigger=React.useRef(null),panelId=React.useId()
+          const [open,setOpen]=React.useState(false)
+          const close=React.useCallback(()=>setOpen(false),[])
+          const label=groupLabel(side,records.length,t)
+          const actions=React.useRef(null)
+          React.useLayoutEffect(()=>{actions.current={locked,update,records,close}})
+          // Only the expanded historical group (or its brief inspection)
+          // participates in layout. Closed history stays out of the registry.
+          React.useLayoutEffect(()=>{
+            if(mode==='sent') {
+              if(!open) return
+              frameNotes(trigger.current,records)
+            }
+            return registerMarks(trigger.current,records,mode,actions)
+          },[records,mode,mode==='sent' && open])
+          function editItem(record,event) {
+            close()
+            if(mode==='sent') editFromMark(record,trigger.current,mode,actions)
+            else edit(record,event)
+          }
+          function discard(id) {
+            remove(id===null?new Set(records.map(r=>r.id)):id)
+            if(id===null||records.length===1) {
+              const editor=trigger.current?.closest('.ce-edit')
+              close()
+              if(editor) requestAnimationFrame(()=>editor.querySelector('.ce-edit-text')?.focus({preventScroll:true}))
+            }
+          }
+          return h(React.Fragment,null,
+            h('button',{ref:trigger,type:'button',className:'ce-summary','data-note-origin':side?'side':'main',
+              'data-chat-extras-notes':mode==='draft'?'':undefined,'data-ce-sent-notes':mode==='sent'?'':undefined,
+              'data-count':records.length,'data-returned':records.some(r=>r.route==='back')||undefined,
+              'aria-label':label,'aria-expanded':open,'aria-haspopup':'dialog','aria-controls':open?panelId:undefined,
+              disabled:mode==='edit' && locked,onClick:e=>{e.stopPropagation();setOpen(v=>!v)},
+              onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp') {
+                e.preventDefault();e.stopPropagation();setOpen(true)
+                requestAnimationFrame(()=>document.getElementById(panelId)?.firstElementChild?.focus({preventScroll:true}))
+              }}},icon('message-square-text',14),t(side?'sideGroup':'mainGroup'),
+              h('span',{className:'ce-count','aria-hidden':true},records.length)),
+            open && h(NotePanel,{records,trigger,panelId,t,close,locked,actions,readOnly:mode==='sent',update,
+              edit:editItem,remove:discard}))
+        }
+        function SentNotes({node,interactive,t}) {
+          const host=React.useRef(null), raw=node.data.records
+          const [records,setRecords]=React.useState(raw)
+          React.useLayoutEffect(()=>{
+            if(interactive) setRecords(sentRecords(host.current,raw))
+          },[raw,interactive])
+          if(!interactive) return h('span',{'data-text-interaction-exclude':''},[false,true].map(side=>{
+            const n=raw.filter(r=>sideOrigin(r)===side).length
+            return n ? groupLabel(side,n,t) : ''
+          }).filter(Boolean).join('  '))
+          return h('span',{ref:host,className:'ce ce-sent','data-text-interaction-exclude':''},
+            h(NoteGroups,{records,t,mode:'sent'}))
+        }
+        ctx.effect(()=>ctx.uiConversation.userText.register(sentRule),'chat-extras: sent annotation syntax')
+        ctx.effect(()=>ctx.slots.inject('conversation.user.text.node',()=>ctx.slots.register({
+          name:'conversation.user.text.node',key:SENT_ID,locale:NS,priority:100,
+        },SentNotes)),'chat-extras: sent annotation pill')
+        // Resolve within the correct source conversation, regardless of destination.
+        function sourceFor(record,host) {
+          if(!host) return null
+          if(record.sourceId) return rootFor(record.sourceId)
+          if(record.route==='back') return [...document.querySelectorAll('[data-conversation-content]')].find(r=>isSide(r)&&r.getClientRects().length)
+          return record.route==='forward' ? rootFor(mainId()) : host
+        }
+        // Older clients only serialized the quote. Recover from the source pane
+        // and the transcript as it stood before this message, never from the
+        // comment, the current message, or a later reply in this conversation.
+        function recoverRange(root,record,button,history,anchor) {
+          const text=record.text.trim()
+          if(!text) return null
+          const before=history && root.contains(button)?button.closest('[data-chat-node-key]'):null
+          const sources=[...root.querySelectorAll('[data-chat-node-key] [data-text-interaction-source]')]
+          const nearest=[],contextual=[]
+          const limit=anchor?1:record.total||1
+          for(const el of sources.reverse()) {
+            const node=el.closest('[data-chat-node-key]')
+            if(before && (node===before || !(node.compareDocumentPosition(before)&Node.DOCUMENT_POSITION_FOLLOWING))) continue
+            if(anchor && (node.dataset.chatNodeKey!==anchor.key || node.dataset.chatGroupPart!==anchor.part)) continue
+            if(!anchor && node.dataset.chatGroupPart==='reasoning') continue
+            if(!el.getClientRects().length || el.closest('[hidden],[inert],[data-ce-replaced]') ||
+               el.checkVisibility?.({visibilityProperty:true,opacityProperty:true})===false) continue
+            const value=el.textContent, index=[...node.querySelectorAll('[data-text-interaction-source]')].indexOf(el)
+            const hits=[]
+            for(let i=value.indexOf(text);i!==-1;i=value.indexOf(text,i+1)) hits.push(i)
+            if(!hits.length) continue
+            // An offset can move when Markdown rendering changes. Stay in the
+            // original node and recover by occurrence before using proximity.
+            if(anchor) {
+              const start=hits[anchor.occurrence] ?? hits.reduce((a,b)=>Math.abs(b-anchor.from)<Math.abs(a-anchor.from)?b:a)
+              hits.splice(0,hits.length,start)
+            }
+            const here=[],inContext=[]
+            const context=record.context, longer=context ? value.indexOf(context) : -1
+            for(const start of hits) {
+              const matchesContext=longer>=0 && start>=longer && start+text.length<=longer+context.length
+              if(here.length>=limit && !matchesContext) continue
+              const range=rangeAt(el,start,start+text.length,record.text)
+              if(!range?.getClientRects().length || range.startContainer.parentElement?.closest('[data-text-interaction-exclude]')) continue
+              if(anchor) return {range,source:root}
+              if(here.length<limit) here.push(range)
+              if(matchesContext) inContext.push(range)
+              if(here.length>=limit && (longer<0 || inContext.length>=limit)) break
+            }
+            // Prepend older nodes so duplicate legacy notes retain reading order.
+            if(nearest.length<limit) nearest.unshift(...here.slice(0,limit-nearest.length))
+            if(inContext.length) contextual.unshift(...inContext.slice(0,limit-contextual.length))
+            if(nearest.length>=limit && (!context || contextual.length>=limit)) break
+          }
+          const found=contextual.length>=limit ? contextual : nearest
+          const range=found[Math.min(record.repeat||0,found.length-1)]
+          return range ? {range,source:root} : null
+        }
+        function noteRange(record,button,history) {
+          const host=button?.closest('[data-conversation-content]')
+          const anchor=record.anchor||anchorOf(record.id)
+          const source=sourceFor(anchor?.sourceId && !record.sourceId ? {...record,sourceId:anchor.sourceId} : record,host)
+          if(!source || !source.getClientRects().length) return null
+          if(anchor) {
+            if(anchor.sourceId && anchor.sourceId!==source.dataset.conversationSession) return null
+            const range=locate(source,anchor,record.text)
+            if(range?.getClientRects().length) return {range,source}
+          }
+          return recoverRange(source,record,button,history,anchor)
+        }
+        // Include the nearby original lines in the viewport when opening an
+        // old pill. Never highlight the entire set or open another conversation.
+        function frameNotes(button,records) {
+          const regions=new Map()
+          for(const record of records) {
+            const found=noteRange(record,button,true)
+            if(!found) continue
+            const {source,range}=found
+            const rect=markerRect(range)
+            if(!rect) continue
+            const group=regions.get(source)||{top:rect.top,bottom:rect.bottom}
+            group.top=Math.min(group.top,rect.top)
+            group.bottom=Math.max(group.bottom,rect.bottom)
+            regions.set(source,group)
+          }
+          for(const [source,group] of regions) {
+            const scroll=source.querySelector('[data-conversation-scroll]'), area=bounds(source)
+            if(!scroll) continue
+            const top=group.top-markSize-markGap-9
+            const bottom=Math.max(group.bottom,source.contains(button)?button.getBoundingClientRect().bottom:0)+9
+            if(top<area.top && bottom-top<=area.bottom-area.top) scroll.scrollTop+=top-area.top
+            else if(!source.contains(button) && group.bottom>area.bottom) scroll.scrollTop+=group.bottom-area.bottom+9
+          }
+        }
+        // One layout pass across both panes: even annotations belonging to
+        // different messages/drafts compete for space at the same endpoint.
+        const markGroups=new Map()
+        // Keep the live draft intact while a historical prompt is edited. If
+        // more than one editor is open, follow the one last focused per pane.
+        const activeEdits=new WeakMap()
+        function focusEdit(editor) {
+          const pane=editor.closest('[data-conversation-content]')
+          if(!pane || activeEdits.get(pane)===editor) return
+          activeEdits.set(pane,editor)
+          refreshMarks()
+        }
+        function activeEdit(pane) {
+          const editor=activeEdits.get(pane)
+          if(editor && pane.contains(editor) && editor.getClientRects().length) return editor
+          return [...pane.querySelectorAll('.ce-edit')].find(el=>el.getClientRects().length)
+        }
+        let refreshMarks=()=>{}, markSerial=0
+        function registerMarks(button,records,mode,actions) {
+          const id=++markSerial
+          markGroups.set(id,{button,records,mode,actions});refreshMarks()
+          return ()=>{markGroups.delete(id);refreshMarks()}
+        }
+        // A marker belongs to a particular note in a particular destination,
+        // not to its displayed number (which can recur in another group).
+        const openMessageEditors=new WeakMap()
+        function editFromMark(note,button,mode,actions) {
+          endInspection()
+          const found=noteRange(note,button,mode!=='draft')
+          const host=button.closest('[data-conversation-content]')
+          if(!host || (!found && mode!=='sent')) return
+          // A historical row remains editable from its pill if its source is not mounted.
+          const sessionId=host.dataset.conversationSession
+          const range=found?.range.getClientRects().length ? found.range : null
+          if(range && mode==='sent') revealRange(found.source,range)
+          const state={...note,sessionId,sourceId:range?found.source.dataset.conversationSession:sessionId,editing:true,mode,
+            sourceRange:range,rect:(range||button).getBoundingClientRect(),anchor:range?anchorOf(note.id):null,
+            commit:async value=>{
+              if(!button.isConnected || !button.getClientRects().length || actions.current.locked) return false
+              const current=actions.current.records.find(r=>r.id===note.id)
+              if(!current || current.text!==note.text || current.comment!==note.comment) return false
+              if(mode==='draft') {
+                const input=inputFor(sessionId)
+                return input && changeNotes(input,note.id,value,sessionId)
+              }
+              if(mode==='edit') {actions.current.update(note.id,value);return true}
+              // Sent comments are part of a historical prompt: stage an edit,
+              // never submit a prompt or retire later turns from the marker.
+              const pencil=button.closest('[data-chat-node-key]')?.querySelector('[data-chat-extras-edit]')
+              return openMessageEditors.get(pencil)?.(pencil,{note,value,state})
+            }}
+          if(mode==='sent') actions.current.close()
+          show(state)
+        }
+        // On multi-line selections use the rightmost fragment of the first
+        // line, including adjacent bold/link runs, not the last line's bottom.
+        function markerRect(range) {
+          const rects=[...range.getClientRects()].filter(r=>r.width>0 && r.height>0)
+          const first=rects[0]
+          if(!first) return null
+          return rects.reduce((right,r)=>Math.abs(r.top-first.top)<5 && r.right>right.right ? r : right,first)
+        }
+        // Anchor to the top-right of the selected text. Never flip the
+        // badge below the line. Prefer packing leftwards at a shared endpoint.
+        const markSize=27, markGap=3
+        const touches=(a,b)=>a.left<b.right+2 && a.right>b.left-2 && a.top<b.bottom+2 && a.bottom>b.top-2
+        function markPosition(r,area,width,used,ink) {
+          const stride=markSize+markGap
+          const x=clamp(r.right-width/2,area.left+2,area.right-width-2)
+          const top=Math.floor(r.top-markSize-2)
+          if(top<area.top) return null
+          function test(left,y) {
+            left=Math.round(left)
+            const box={left,top:y,right:left+width,bottom:y+markSize}
+            if(left<area.left+1 || box.right>area.right-1 || y<area.top) return
+            if(used.some(b=>touches(box,b)) || ink.some(b=>touches(box,b))) return
+            return box
+          }
+          // In wrapped text the preceding line may occupy the whole row.
+          // Use the nearest free upper margin rather than covering that line.
+          for(let y=top;y>=Math.max(area.top,top-2*stride);y-=stride) {
+            for(let dx=0;dx<area.right-area.left;dx+=stride) {
+              const spot=test(x-dx,y)||(dx && test(x+dx,y))
+              if(spot) return spot
+            }
+            const edge=test(area.right-width-3,y)||test(area.left+3,y)
+            if(edge) return edge
+          }
+        }
+        // Reserve only the missing vertical space at the start of a block.
+        // This shifts the answer, not the text nodes or their saved offsets.
+        // Remove the space as soon as the owning markers leave the layout.
+        function markerBlock(range) {
+          const el=range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement
+          const source=el?.closest('[data-text-interaction-source]')
+          if(!source || source.hasAttribute('data-message-bubble')) return null
+          const block=el.closest('p,li,h1,h2,h3,h4,h5,h6')
+          return block && source.contains(block)?block:source
+        }
+        function reserveSpace(block,r,ink,spaces) {
+          if(!block) return
+          const box=block.getBoundingClientRect()
+          const previous=spaces.get(block)?.extra||0
+          if(r.top-box.top-previous>18) return
+          const left=r.right-markSize*1.5-markGap, right=r.right+markSize*1.5+markGap
+          let extra=0
+          for(const other of ink) {
+            if(other.bottom>r.top || other.right<left || other.left>right) continue
+            extra=Math.max(extra,Math.ceil(other.bottom+markSize+6-r.top+previous))
+          }
+          if(extra<=previous || extra>markSize+6) return
+          if(!previous) {
+            const base=parseFloat(getComputedStyle(block).paddingTop)||0
+            spaces.set(block,{base,extra})
+          }
+          const info=spaces.get(block)
+          info.extra=extra
+          block.style.setProperty('--ce-mark-padding',(info.base+extra)+'px')
+          block.setAttribute('data-ce-mark-space','')
+          return true
+        }
+        function visibleInk(root,area) {
+          const rects=[]
+          for(const el of root.querySelectorAll('[data-chat-node-key],[data-process-activity],.ce-edit,[data-message-attachments]')) {
+            const box=el.getBoundingClientRect()
+            if(!box.width || box.bottom<area.top || box.top>area.bottom) continue
+            // Include process / thinking labels above the answer, not just
+            // selectable Markdown. A number must not cover the previous line.
+            if(el.checkVisibility?.({visibilityProperty:true,opacityProperty:true})===false) continue
+            if(!el.hasAttribute('data-chat-node-key')) {rects.push(box);continue}
+            const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT), line=document.createRange()
+            let node
+            while((node=walker.nextNode())) {
+              if(!node.data.trim() || node.parentElement.checkVisibility?.({visibilityProperty:true,opacityProperty:true})===false) continue
+              line.selectNodeContents(node)
+              for(const rect of line.getClientRects()) if(rect.width && rect.height) rects.push(rect)
+            }
+          }
+          return rects
+        }
+        function MarkerLayer({t,editing}) {
+          const [marks,setMarks]=React.useState([])
+          React.useLayoutEffect(()=>{
+            let frame=0,stop=null
+            // Resolving historical selections may scan older chat turns. Reuse
+            // ranges while scrolling; layout rects are always measured afresh.
+            const ranges=new Map(),spaces=new Map()
+            const release=block=>{
+              block.style.removeProperty('--ce-mark-padding')
+              block.removeAttribute('data-ce-mark-space')
+              spaces.delete(block)
+            }
+            const invalidate=changes=>{
+              if(changes.some(c=>!c.target.parentElement?.closest('.ce-mark'))) ranges.clear()
+            }
+            const place=()=>{
+              frame=0
+              const panes=new Map(), editors=new Map(),next=[],activeBlocks=new Set()
+              let shifted=false
+              const reviewing=new Set([...markGroups.values()].filter(g=>g.mode==='sent').map(g=>g.button.closest('[data-conversation-content]')))
+              const groups=[...markGroups].sort(([,a],[,b])=>Number(crossesPanes(a.records[0].route))-Number(crossesPanes(b.records[0].route)))
+              for(const [id,{button,records,mode,actions}] of groups) {
+                if(!button.isConnected || !button.getClientRects().length || button.closest('[inert],[hidden],[data-ce-replaced]')) continue
+                const pane=button.closest('[data-conversation-content]')
+                if(!pane) continue
+                if(!editors.has(pane)) editors.set(pane,activeEdit(pane))
+                const editor=editors.get(pane)
+                if(reviewing.has(pane) ? mode!=='sent' : editor && !editor.contains(button)) continue
+                for(const note of records) {
+                  if(!ranges.has(note)) ranges.set(note,noteRange(note,button,mode!=='draft'))
+                  const found=ranges.get(note)
+                  if(!found || !found.source.isConnected) continue
+                  const {source,range}=found
+                  const r=markerRect(range)
+                  if(!r) continue
+                  const block=markerBlock(range)
+                  if(block) activeBlocks.add(block)
+                  if(!panes.has(source)) panes.set(source,{area:bounds(source),used:[]})
+                  const pane=panes.get(source),a=pane.area
+                  if(r.bottom<a.top || r.top>a.bottom || r.right<a.left || r.left>a.right) continue
+                  pane.ink ||= visibleInk(source,a)
+                  if(!shifted && reserveSpace(block,r,pane.ink,spaces)) shifted=true
+                  const width=Math.max(markSize,10+String(note.n).length*7)
+                  const spot=markPosition(r,a,width,pane.used,pane.ink)
+                  if(!spot) continue
+                  pane.used.push(spot)
+                  next.push({key:id+':'+note.id,note,button,mode,actions,x:spot.left,y:spot.top,width})
+                }
+              }
+              for(const block of spaces.keys()) if(!activeBlocks.has(block)) {release(block);shifted=true}
+              if(shifted) {queue();return}
+              setMarks(prev=>prev.length===next.length && prev.every((m,i)=>m.key===next[i].key && m.x===next[i].x && m.y===next[i].y)?prev:next)
+            }
+            const queue=()=>{if(!frame) frame=requestAnimationFrame(place)}
+            refreshMarks=()=>{
+              ranges.clear()
+              if(!markGroups.size) {stop?.();stop=null}
+              else if(!stop) stop=watchLayout(document.body,queue,invalidate)
+              queue()
+            }
+            refreshMarks()
+            return ()=>{refreshMarks=()=>{};stop?.();cancelAnimationFrame(frame);for(const b of spaces.keys()) release(b)}
+          },[])
+          return bodyPortal(h(React.Fragment,null,marks.map(({key,note,button,mode,actions,x,y,width})=>{
+            const side=sideOrigin(note), cross=crossesPanes(note.route)
+            const route=t(side?'sideNotes':'mainNotes')+(cross?' → '+t(side?'mainNotes':'sideNotes'):'')
+            const label=route+' '+note.n+' · '+(note.comment||note.text)
+            // Use DSH's own non-interactive bubble. No native title: it
+            // would duplicate the preview and include unrelated route text.
+            const comment=note.comment?.trim()||''
+            return h(Tooltip,{key,label:comment,disabled:!comment||editing,side:'top',gap:12,delayMs:200,maxWidth:280},
+              h('button',{type:'button',className:'ce ce-mark',style:{left:x,top:y,width},
+                'data-chat-extras-annotation-mark':note.n,'data-cross':cross||undefined,'data-mode':mode,'data-note-origin':side?'side':'main','data-route':note.route,
+                'aria-label':t('editNote')+' · '+label,'aria-haspopup':'dialog',onClick:e=>{e.stopPropagation();editFromMark(note,button,mode,actions)}},note.n))
+          })))
+        }
+        let endInspection = () => {}
+        ctx.effect(()=>()=>endInspection(),'chat-extras: clear source inspection')
+        function revealRange(source,range) {
+          const area=bounds(source),rect=range.getBoundingClientRect()
+          const scroll=source.querySelector('[data-conversation-scroll]')
+          if(scroll && (rect.top<area.top+markSize+markGap+4 || rect.bottom>area.bottom-28)) {
+            const offset=rect.top-area.top-Math.max(28,(area.bottom-area.top-rect.height)/2)
+            // Smooth scrolling races the host's tail-follow reconciliation.
+            scroll.scrollTop += offset
+          }
+        }
+        function inspectNote(record,button,readOnly,historyGroup) {
+          endInspection()
+          const found=noteRange(record,button,readOnly)
+          if(!found?.range.getClientRects().length) return false
+          const {source,range}=found
+          const owner=Symbol()
+          highlight(owner,[range],sideOrigin(record))
+          revealRange(source,range)
+          const unregister=historyGroup && registerMarks(button,historyGroup.records,'sent',historyGroup.actions)
+          const finish=()=>{
+            unregister?.()
+            clearTimeout(timer);highlight(owner,[])
+            document.removeEventListener('pointerdown',outsideMark,true)
+            document.removeEventListener('keydown',finish,true)
+            endInspection=()=>{}
+          }
+          function outsideMark(e) {if(!e.target.closest?.('.ce-mark')) finish()}
+          const timer=setTimeout(finish,4000)
+          endInspection=finish
+          // A marker needs to survive pointerdown until its click is received.
+          document.addEventListener('pointerdown',outsideMark,true)
+          document.addEventListener('keydown',finish,true)
+          return true
+        }
+        function NotePanel({records, trigger, close, edit, remove, t, locked, panelId, actions, readOnly=false, update}) {
+          const [editing,setEditing]=React.useState(null)
+          const [unavailable,setUnavailable]=React.useState(null)
+          function reveal(r) {
+            const button=trigger.current
+            if(inspectNote(r,button,readOnly||!!update,readOnly?{records,actions}:null)) close()
+            else setUnavailable(r.id)
+          }
+          const panel = React.useRef(null)
+          React.useLayoutEffect(() => {
+            const button = trigger.current, el = panel.current
+            const root = button.closest('[data-conversation-content]')
+            const place = () => {
+              if (!button.isConnected || !button.getClientRects().length) { close(); return }
+              const rect = button.getBoundingClientRect(), area = bounds(root)
+              const above = rect.top - 13, below = innerHeight - rect.bottom - 13
+              el.style.width = Math.min(385, Math.max(1,area.right-area.left-16)) + 'px'
+              const desired = Math.min(321, el.firstElementChild.scrollHeight + 10)
+              const down = below >= desired || below >= above || (readOnly && below>=130)
+              el.style.maxHeight = Math.max(42,Math.min(321, down ? below : above)) + 'px'
+              const left = readOnly && rect.left+rect.right > area.left+area.right ? rect.right-el.offsetWidth : rect.left
+              el.style.left = clamp(left, area.left+8, area.right-el.offsetWidth-8) + 'px'
+              el.style.top = clamp(down ? rect.bottom+5 : rect.top-el.offsetHeight-5, 8, innerHeight-el.offsetHeight-8) + 'px'
+            }
+            const stop = watchLayout(root,place)
+            const dismiss = outside(panel,close,trigger)
+            const resize = new ResizeObserver(place)
+            resize.observe(el); resize.observe(button)
+            return () => { stop(); dismiss(); resize.disconnect() }
+          },[close,trigger])
+          return bodyPortal(h('section',{
+            ref:panel, id:panelId, className:'ce ce-panel',role:'dialog','aria-label':groupLabel(sideOrigin(records[0]),records.length,t),
+            'data-chat-extras-annotation-list':'','data-note-origin':sideOrigin(records[0])?'side':'main','data-sent':readOnly||undefined,onKeyDown:e=>e.stopPropagation(),onClick:e=>e.stopPropagation(),
+          }, h('div',{className:'ce-scroll',tabIndex:0,role:'region','aria-label':t('manage')},
+            h('ol',null,records.map(r=>h('li',{className:'ce-row',key:r.id},
+              h('span',{className:'ce-number','aria-hidden':true},r.n),
+              h('div',{className:'ce-details',role:editing===r.id?undefined:'button',tabIndex:editing===r.id?undefined:0,title:editing===r.id?undefined:t('locate'),
+                onClick:()=>{if(editing!==r.id) reveal(r)},onKeyDown:e=>{if(editing!==r.id && (e.key==='Enter'||e.key===' ')){e.preventDefault();reveal(r)}}},
+                h('div',{className:'ce-label'},t('selected')),
+                h('p',null,r.text),h('div',null,t('comment')),
+                editing===r.id ? h('textarea',{className:'ce-local-comment',autoFocus:true,rows:1,'aria-label':t('editNote'),value:r.comment,
+                  placeholder:t('commentPlaceholder'),onClick:e=>e.stopPropagation(),onChange:e=>update(r.id,e.target.value),
+                  onKeyDown:e=>{e.stopPropagation();if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing && e.keyCode!==229){e.preventDefault();setEditing(null)}}})
+                  : h('p',null,r.comment||'—'),
+                unavailable===r.id && h('small',{role:'status'},t('notFound'))),
+              h('div',{className:'ce-tools'},
+                h('button',{type:'button','aria-label':t('editNote'),title:t('editNote'),disabled:locked,onClick:e=>update ? setEditing(editing===r.id?null:r.id) : edit(r,e)},icon('pencil',14)),
+                !readOnly && h('button',{type:'button','aria-label':t('remove'),title:t('remove'),disabled:locked,onClick:()=>remove(r.id)},icon('trash-2',14)))))),
+            !readOnly && h('footer',null,h('button',{type:'button',disabled:locked,onClick:()=>remove(null)},t('removeAll'))))))
+        }
+        // A surface replacement changes model input but DSH deliberately keeps
+        // all events in its audit log. Filter only superseded chat turns, in this
+        // exact session, including history loaded after scrolling or reconnect.
+        function useEditedTurns(sessionId, card) {
+          React.useLayoutEffect(()=>{
+            const root=card?.closest('[data-conversation-content]')
+            const feed=ctx.sessions.binding(sessionId)?.eventSource
+            if(!root || !feed) return
+            const cuts=new Map(), hidden=new Set()
+            let observer
+            const apply=()=>{
+              const ranges = [...cuts.values()]
+              for (const row of root.querySelectorAll('[data-chat-turn],[data-chat-node-key]')) {
+                const turn=Number(row.dataset.chatTurn)
+                const hide=cuts.has(row.dataset.chatNodeKey) || ranges.some(c=>turn>=c.from && turn<=c.through)
+                if(hide) {row.setAttribute('data-ce-replaced','');hidden.add(row)}
+                else if(hidden.delete(row)) row.removeAttribute('data-ce-replaced')
+              }
+              for(const row of hidden) if(!row.isConnected) hidden.delete(row)
+            }
+            function refresh(full=false) {
+              const snapshot=feed.getSnapshot(), change=snapshot.change
+              if(!full && change.kind==='settle-assistant') return
+              const entries=full || change.kind==='replace' ? snapshot.entries : change.entries
+              let changed=false
+              for (const entry of entries || []) {
+                const event=entry.event
+                if(event?.type!=='developer/message' || event.surfaceOp?.op!=='replace') continue
+                const {id,source}=event.data.message
+                if(source.kind!=='chat-extras-edit' || !Number.isSafeInteger(source.from) || !Number.isSafeInteger(source.through)) continue
+                cuts.set('17:developer-message'+id,source);changed=true
+              }
+              if (!changed) return
+              if(!observer) {
+                observer=new MutationObserver(changes=>{
+                  if(changes.some(m=>m.type==='attributes' || [...m.addedNodes].some(n=>n.nodeType===1 &&
+                    (n.matches('[data-chat-turn],[data-chat-node-key]') || n.querySelector('[data-chat-turn],[data-chat-node-key]'))))) apply()
+                })
+                observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['data-chat-turn','data-chat-node-key']})
+              }
+              apply()
+            }
+            const stop=feed.subscribe(()=>refresh())
+            refresh(true)
+            return ()=>{stop();observer?.disconnect();for(const el of hidden)el.removeAttribute('data-ce-replaced')}
+          },[sessionId,card])
+        }
+        function SideNewButton({sessionId,t}) {
+          const ref=React.useRef(null)
+          const [side,setSide]=React.useState(false)
+          React.useLayoutEffect(()=>{setSide(isSide(ref.current?.closest('[data-conversation-content]')))},[sessionId])
+          return h(React.Fragment,null,h('span',{hidden:true,ref}),side && h(Tooltip,{label:t('newSide'),side:'top'},
+            h('button',{type:'button',className:'ce ce-new-side','aria-label':t('newSide'),onClick:()=>newSide(sessionId)},
+              h(IconNewChatOutlineRegular,{size:16}))))
+        }
+        function AnnotationList({sessionId,t}) {
+          const input=inputFor(sessionId)
+          return input ? h(DraftNotes,{key:sessionId,input,sessionId,t}) : null
+        }
+        function DraftNotes({input,sessionId,t}) {
+          const host=React.useRef(null)
+          const state=React.useSyncExternalStore(fn=>input.state.subscribe(fn),()=>input.state.getSnapshot())
+          const [card,setCard]=React.useState(null)
+          const embedded=isSide(card?.closest('[data-conversation-content]'))
+          const draft=React.useMemo(()=>noteDraft(input,sessionId,embedded),[input,sessionId,embedded,state.draftRev])
+          const records=React.useMemo(()=>notes(draft),[draft])
+          useEditedTurns(sessionId,card)
+          useSentLocations(sessionId,input)
+          React.useLayoutEffect(()=>{setCard(host.current.closest('[data-composer-card]'))},[])
+          React.useLayoutEffect(()=>{
+            if(!card || !records.length) return
+            // Only hide our own inline decorators. Ordinary quotes remain native.
+            const editor=card.querySelector('[data-composer-input]')
+            if(!editor) return
+            const sync=()=>{
+              const nodes=editor.querySelectorAll('[data-composer-quote]')
+              nodes.forEach((el,i)=>el.toggleAttribute('data-ce-note',nodes.length===draft.quotes.length && !!markId(draft.quotes[i])))
+            }
+            const observer=new MutationObserver(sync);observer.observe(editor,{childList:true,subtree:true});sync()
+            return ()=>{observer.disconnect();editor.querySelectorAll('[data-ce-note]').forEach(el=>el.removeAttribute('data-ce-note'))}
+          },[card,draft,records])
+          React.useEffect(()=>()=>{ if(pending?.sessionId===sessionId) show(null) },[sessionId])
+          function edit(note,e) {
+            const rect=e.currentTarget.getBoundingClientRect()
+            show({...note,sessionId,rect,editing:true,anchor:anchorOf(note.id)})
+          }
+          function remove(id) {
+            if(!changeNotes(input,id,undefined,sessionId)) input.notify('error',t('busy'))
+          }
+          return h(React.Fragment,null,h('span',{hidden:true,ref:host}),card && records.length>0 && createPortal(
+            h('div',{className:'ce ce-strip',onMouseDown:e=>e.stopPropagation(),onPointerDown:e=>e.stopPropagation()},
+              h(NoteGroups,{records,t,mode:'draft',locked:state.phase!=='plain',edit,remove})),card))
+        }
+
+        // Keep original boundaries, whitespace and source indexes. Never flatten
+        // mixed messages into the text shown in the textarea.
+        function editFields(target) {
+          const texts=target.parts.filter(p=>p.type==='text').map(p=>p.text)
+          if(!texts.length) texts.push('')
+          const fields=[], annotated=[]
+          texts.forEach((text,block)=>{
+            let cursor=0, gap=''
+            function add(kind,raw,value,record) {
+              const part={block,key:fields.length,kind,raw,value,initial:value,gap,record,first:fields.at(-1)?.block!==block}
+              fields.push(part);gap=''
+              if(record) annotated.push(part)
+            }
+            function plain(raw,final) {
+              if(!raw.trim() && (cursor || !final)) {gap+=raw;return}
+              const leading=cursor ? raw.match(/^(?:\r?\n)*/)[0] : ''
+              const rest=raw.slice(leading.length)
+              const trailing=final?'':rest.match(/(?:\r?\n)*$/)[0]
+              const body=rest.slice(0,rest.length-trailing.length)
+              gap+=leading
+              add('text',body,body)
+              gap=trailing
+            }
+            const noteAt=new Map(parseNotes(text).map(span=>[span.start,span.record]))
+            for(const m of quoteRuns(text)) {
+              plain(text.slice(cursor,m.index),false)
+              const record=noteAt.get(m.index)
+              if(record) add('note',m[0],record.comment,record)
+              else add('quote',m[0],m[0].replace(/^ {0,3}>[ \t]?/gm,'').replace(/\r\n/g,'\n'))
+              cursor=m.index+m[0].length
+            }
+            plain(text.slice(cursor),true)
+            if(gap) fields.at(-1).suffix=gap
+          })
+          if(fields.at(-1)?.kind!=='text') fields.push({block:texts.length-1,key:fields.length,kind:'text',gap:'\n\n',raw:'',initial:'',value:''})
+          const located=sentRecords(target.button,annotated.map((f,i)=>({...f.record,id:'sent-'+(i+1)})))
+          annotated.forEach((f,i)=>{f.record=located[i]})
+          return fields
+        }
+        function editTexts(fields) {
+          const texts=Array(fields.at(-1).block+1).fill('')
+          for(const f of fields) {
+            if(f.removed || (!f.value && f.kind!=='note' && !f.raw)) continue
+            const raw=f.value===f.initial ? f.raw : f.kind==='note' ? format(noteText(f.record.text,f.value,f.record.route))
+              : f.kind==='quote' && f.value ? format(f.value) : f.value
+            if(!raw) continue
+            texts[f.block]+=(texts[f.block]||f.first?f.gap:'')+raw+(f.suffix||'')
+          }
+          return texts
+        }
+        // File selection stays local to this edit until Send. No native composer
+        // state, upload queue, or draft is borrowed from either conversation.
+        function editFile(file) {
+          const type=/^image\/(png|jpeg|gif|webp)$/.test(file.type)?'image':'file'
+          return {type,file,attachment:{name:file.name,bytes:file.size}}
+        }
+        function useEditIntake(box,field,sessionId,submitting,t,setError) {
+          const [added,setAdded]=React.useState([])
+          const picker=React.useRef(null),rail=React.useRef(null),serial=React.useRef(0)
+          const controller=React.useRef(null)
+          const [progress,setProgress]=React.useState('')
+          const refocus=React.useCallback(()=>field.current?.focus({preventScroll:true}),[field])
+          const add=React.useCallback(files=>{
+            if(submitting.current || !files.length) return
+            const items=files.map(file=>({key:'local-'+(++serial.current),part:editFile(file)}))
+            setAdded(prev=>prev.concat(items));setError('');refocus()
+          },[refocus,submitting,setError])
+          React.useLayoutEffect(()=>{
+            if(added.length && rail.current) rail.current.scrollLeft=rail.current.scrollWidth
+          },[added])
+          React.useEffect(()=>()=>controller.current?.abort(),[])
+          React.useEffect(()=>{
+            const editor=box.current
+            const transfer=e=>e.clipboardData||e.dataTransfer
+            const filesOnly=dt=>dt && (dt.types.includes('Files') || dt.types.includes('application/x-dsh-file') || dt.files.length)
+            const clear=()=>editor.removeAttribute('data-drop')
+            function leave(e) { if(!editor.contains(e.relatedTarget)) clear() }
+            function intake(e) {
+              const dt=transfer(e)
+              if(!filesOnly(dt)) return // keep native text selection, text paste and IME
+              e.preventDefault();e.stopPropagation()
+              if(e.type==='dragenter'||e.type==='dragover') {
+                dt.dropEffect=submitting.current?'none':'copy'
+                if(!submitting.current) editor.setAttribute('data-drop','')
+                return
+              }
+              clear()
+              if(submitting.current) return
+              const items=Array.from(dt.items||[]).filter(item=>item.kind==='file')
+              if(items.some(item=>item.webkitGetAsEntry?.()?.isDirectory)) {setError(t('directory'));return}
+              const image=dt.types.includes('application/x-dsh-file') ? ctx.get('fileDrag')?.read(dt) : null
+              const files=image?[image]:dt.files.length?Array.from(dt.files):items.map(i=>i.getAsFile()).filter(Boolean)
+              if(files.length) add(files)
+              else setError(t('fileUnavailable'))
+            }
+            // The native drop mask is started by document-level dragenter,
+            // often before the pointer reaches the edit. Leave ordinary drop
+            // and paste outside this box entirely with DSH.
+            function enter(e) {
+              if(e.target.closest?.('.ce-edit')) return
+              if(!filesOnly(e.dataTransfer) || !editor.getClientRects().length || editor.contains(e.target)) return
+              if(e.target===document.body || e.target===document.documentElement || editor.closest('[data-conversation-content]')?.contains(e.target)) {
+                if(!e.target.closest?.('[data-composer-card]')) {e.preventDefault();e.stopPropagation()}
+              }
+            }
+            const types=['dragenter','dragover','drop','paste']
+            for(const name of types) editor.addEventListener(name,intake,true)
+            editor.addEventListener('dragleave',leave,true)
+            window.addEventListener('dragenter',enter,true)
+            window.addEventListener('dragend',clear,true)
+            window.addEventListener('drop',clear,true)
+            return ()=>{
+              for(const name of types) editor.removeEventListener(name,intake,true)
+              editor.removeEventListener('dragleave',leave,true)
+              window.removeEventListener('dragenter',enter,true)
+              window.removeEventListener('dragend',clear,true)
+              window.removeEventListener('drop',clear,true)
+            }
+          },[add,box,submitting,t,setError])
+          async function upload() {
+            if(!added.length) return []
+            const task=new AbortController(), receipts=[]
+            controller.current=task
+            const uploads=ctx.get('fileUpload')
+            try {
+              for(const {part} of added) {
+                const file=part.file
+                setProgress(t('uploading')+' '+(receipts.length+1)+'/'+added.length)
+                const response=part.type==='image'
+                  ? await uploads.uploadImage(sessionId,file,file.type,file.name||undefined,task.signal)
+                  : await uploads.upload(sessionId,file,file.name||undefined,task.signal)
+                task.signal.throwIfAborted()
+                if(!response.ok || !response.value?.receiptId) {setError(file.name+' · '+(response.error?.message||t('uploadFailed')));return null}
+                receipts.push(response.value.receiptId)
+              }
+              return receipts
+            } catch {
+              if(!task.signal.aborted) setError(t('uploadFailed'))
+              return null
+            } finally {controller.current=null;setProgress('')}
+          }
+          function remove(key) {
+            setAdded(prev=>prev.filter(x=>x.key!==key));setError('');refocus()
+          }
+          return {added,add,remove,picker,rail,progress,upload,abort:()=>controller.current?.abort(),refocus}
+        }
+
+        function EditAttachment({part,sessionId,remove,busy,t}) {
+          const a=part.attachment, image=part.type==='image', name=a.name || t('image')
+          const [url,setUrl]=React.useState(()=>image && !part.file ? ctx.uiConversation.peekImageUrl?.(sessionId,a) : null)
+          React.useEffect(()=>{
+            if(!image) return
+            if(part.file) {
+              const src=URL.createObjectURL(part.file)
+              setUrl(src)
+              return ()=>URL.revokeObjectURL(src)
+            }
+            const cached=ctx.uiConversation.peekImageUrl?.(sessionId,a)
+            if(cached) {setUrl(cached);return}
+            let live=true
+            ctx.uiConversation.imageUrl(sessionId,a).then(src=>{if(live)setUrl(src)}).catch(()=>{})
+            return ()=>{live=false}
+          },[image,sessionId,a,part.file])
+          const meta=[image && a.width?`${a.width} × ${a.height}`:fileExtension(name).toUpperCase().slice(0,8),fileSizeText(a.bytes)].filter(Boolean).join(' · ')
+          return h('div',{className:'ce-attachment','data-kind':part.type,title:name+' · '+meta},
+            image && url ? h('img',{src:url,alt:name,draggable:false}) : h(React.Fragment,null,
+              h(FileTypeIcon,{path:name,size:26}),h('span',null,h('b',null,name),h('small',null,meta))),
+            h('button',{type:'button',disabled:busy,'aria-label':t('remove')+' '+name,onClick:remove},icon('x',12)))
+        }
+        // Revisions stay on the same session; no file rewind and no draft replacement.
+        function EditAction({sessionId,messageId,t}) {
+          const [target,setTarget]=React.useState(null)
+          const [busy,setBusy]=React.useState(false)
+          const pencil=React.useRef(null)
+          React.useLayoutEffect(()=>{
+            const button=pencil.current
+            if(!button) return
+            openMessageEditors.set(button,begin)
+            return ()=>{openMessageEditors.delete(button)}
+          })
+          async function begin(button,change) {
+            if(busy || target) return false
+            const row=button.closest('[data-chat-node-key][data-chat-flow-kind="user"]')
+            if(!row?.querySelector(':scope > [data-slot="conversation.chat.node"]')) {
+              inputFor(sessionId)?.notify('error',t('cannotEdit'));return
+            }
+            const key=row.dataset.chatNodeKey
+            setBusy(true)
+            try {
+              const response=await fetch('/chat-extras/api/candidates?sessionId='+encodeURIComponent(sessionId)+'&messageId='+encodeURIComponent(messageId))
+              const data=await response.json()
+              if(!button.isConnected || !row.contains(button) || row.dataset.chatNodeKey!==key) return
+              const item=data.candidates?.find(c=>c.messageId===messageId)
+              if(!item?.editable || !Array.isArray(item.parts)) {
+                if(!change) inputFor(sessionId)?.notify('error',t('cannotEdit'))
+                return false
+              }
+              const next={...item,revision:data.revision,sessionId,row,button,canAttach:data.editUploads===true}
+              if(change) {
+                if(pending!==change.state) return false
+                const fields=editFields(next)
+                const match=fields.find(f=>f.record?.id===change.note.id)
+                if(!match || match.record.text!==change.note.text || match.value!==change.note.comment) return false
+                match.value=change.value
+                next.fields=fields
+              }
+              setTarget(next)
+              return true
+            } catch { inputFor(sessionId)?.notify('error',t('cannotEdit')) }
+            finally { setBusy(false) }
+          }
+          function cancel() {
+            const button=target.button
+            setTarget(null)
+            requestAnimationFrame(()=>button.focus({preventScroll:true}))
+          }
+          // Render beside the original slot in the measured chat flow. Hiding
+          // the slot keeps DSH's mounted message, action state and anchors intact.
+          return h(React.Fragment,null,
+            h(Tooltip,{label:t('editMessage'),side:'top',gap:3},h('button',{type:'button',ref:pencil,className:'ce ce-pencil','data-chat-extras-edit':'','aria-label':t('editMessage'),disabled:busy,onClick:e=>begin(e.currentTarget)},icon('pencil',14))),
+            target && target.sessionId===sessionId && target.messageId===messageId && createPortal(
+              h(EditMessage,{sessionId,target,t,cancel,close:()=>setTarget(null)}),target.row))
+        }
+        function EditMessage({sessionId,target,t,cancel,close}) {
+          const [fields,setFields]=React.useState(()=>target.fields||editFields(target))
+          const [removed,setRemoved]=React.useState([])
+          const attachments=target.parts.map((part,index)=>({part,index})).filter(({part,index})=>part.type!=='text'&&!removed.includes(index))
+          const records=fields.filter(f=>f.kind==='note'&&!f.removed).map((f,i)=>({...f.record,n:i+1,comment:f.value}))
+          const body=fields.filter(f=>f.kind!=='note')
+          const texts=editTexts(fields)
+          const setValue=(key,value)=>setFields(fs=>fs.map(f=>f.key===key?{...f,value}:f))
+          const [busy,setBusy]=React.useState(false), [error,setError]=React.useState('')
+          const field=React.useRef(null), submitting=React.useRef(false), box=React.useRef(null)
+          const intake=useEditIntake(box,field,sessionId,submitting,t,setError)
+          const hasFiles=attachments.length+intake.added.length>0
+          const canSend=hasFiles || texts.some(v=>v.trim())
+          React.useLayoutEffect(()=>{
+            const el=field.current
+            el.focus({preventScroll:true})
+            el.setSelectionRange(el.value.length,el.value.length)
+            el.scrollTop=el.scrollHeight
+            el.parentElement.scrollTop=el.parentElement.scrollHeight
+            const root=el.closest('[data-conversation-content]')
+            const scroll=root?.querySelector('[data-conversation-scroll]')
+            if(!scroll) return
+            let frame=0, firstLayout=true
+            const reveal=()=>{
+              if(!target.row.contains(document.activeElement)) return
+              const box=target.row.getBoundingClientRect(), area=bounds(root)
+              // On entry, include nearby sources above the editor if both fit.
+              // Never move the other chat or pull the user back while typing.
+              if(firstLayout) {
+                firstLayout=false
+                let top=box.top
+                for(const record of records) {
+                  const found=noteRange(record,el,true)
+                  if(found?.source!==root) continue
+                  const last=markerRect(found.range)
+                  if(!last) continue
+                  const y=last.top-markSize-markGap
+                  if(y<top && box.bottom-y<=area.bottom-area.top-16) top=y
+                }
+                if(top<box.top && top<area.top+8) {scroll.scrollTop+=top-area.top-8;return}
+              }
+              // Keep nearby replies visible; only scroll if the editor is clipped.
+              if(box.top<area.top+8 || box.height>area.bottom-area.top-16) scroll.scrollTop+=box.top-area.top-8
+              else if(box.bottom>area.bottom-8) scroll.scrollTop+=box.bottom-area.bottom+8
+            }
+            // Only follow editor resizes, never ordinary reading/scrolling.
+            const observer=new ResizeObserver(()=>{
+              cancelAnimationFrame(frame)
+              frame=requestAnimationFrame(reveal)
+            })
+            observer.observe(target.row)
+            return ()=>{observer.disconnect();cancelAnimationFrame(frame)}
+          },[target])
+          function onKeyDown(e) {
+            e.stopPropagation()
+            if(e.nativeEvent.isComposing || e.keyCode===229) return
+            if(submitting.current) {if(e.key==='Escape') intake.abort();return}
+            if(e.key==='Escape') {e.preventDefault();cancel()}
+            else if(e.target.tagName==='TEXTAREA' && (e.ctrlKey||e.metaKey) && e.key==='Enter') {e.preventDefault();send()}
+          }
+          async function send() {
+            if(submitting.current || !canSend) return
+            if(intake.added.length && !target.canAttach) {setError(t('restartForFiles'));return}
+            submitting.current=true;setBusy(true);setError('')
+            try {
+              const receipts=await intake.upload()
+              if(!receipts) return
+              const response=await fetch('/chat-extras/api/edit',{
+                method:'POST',headers:{'content-type':'application/json'},
+                body:JSON.stringify({sessionId,seq:target.seq,messageId:target.messageId,revision:target.revision,texts,removed,receipts}),
+              })
+              const result=await response.json()
+              if (!result.ok) {
+                const key={busy:'editingBusy',stale:'stale',imageModel:'imageModel',upload:'uploadFailed',attachment:'uploadFailed'}[result.error]
+                setError(result.detail || t(key||'editFailed'))
+                return
+              }
+              if(result.messageId && records.length && records.some(r=>!r.id.startsWith('sent-'))) {
+                const actual=parseNotes(texts.join('')).map(s=>s.record)
+                if(actual.length===records.length && actual.every((r,i)=>r.text===records[i].text && r.comment===records[i].comment))
+                  saveLocations(sessionId,result.messageId,records)
+              }
+              close()
+            } catch(err) {console.warn('[chat-extras] edit',err);setError(t('editFailed'))}
+            finally {submitting.current=false;setBusy(false)}
+          }
+          return h('div',{ref:box,className:'ce ce-edit','data-text-interaction-exclude':'',role:'group','aria-label':t('editMessage'),'aria-busy':busy,
+              onFocusCapture:e=>focusEdit(e.currentTarget),onPointerDownCapture:e=>focusEdit(e.currentTarget),
+              onKeyDown,onClick:e=>{e.stopPropagation();if(e.target===box.current || e.target.tagName==='FOOTER') intake.refocus()},onPointerDown:e=>e.stopPropagation()},
+            h('input',{type:'file',hidden:true,multiple:true,disabled:busy,ref:intake.picker,onChange:e=>{
+              intake.add(Array.from(e.currentTarget.files));e.currentTarget.value=''
+            }}),
+            hasFiles && h('div',{ref:intake.rail,className:'ce-assets'},
+              attachments.map(({part,index})=>h(EditAttachment,{key:index,part,sessionId,t,busy,
+                remove:()=>{setRemoved(old=>[...old,index]);setError('');intake.refocus()}})),
+              intake.added.map(({key,part})=>h(EditAttachment,{key,part,sessionId,t,busy,remove:()=>intake.remove(key)}))),
+            records.length>0 && h('div',{className:'ce-edit-notes'},h(NoteGroups,{records,t,mode:'edit',locked:busy,
+              remove:id=>setFields(fs=>fs.map(f=>f.record && (id instanceof Set?id.has(f.record.id):f.record.id===id)?{...f,removed:true}:f)),
+              update:(id,value)=>setFields(fs=>fs.map(f=>f.record?.id===id?{...f,value}:f))})),
+            h('div',{className:'ce-edit-fields'},body.map(f=>h('textarea',{
+              ref:f===body.at(-1)?field:undefined,key:f.key,rows:1,readOnly:busy,value:f.value,
+              className:f.kind==='quote'?'ce-edit-quote':'ce-edit-text',
+              'aria-label':t(f.kind==='quote'?'quote':'editMessage'),placeholder:t(f.kind==='quote'?'quote':'body'),
+              onChange:e=>setValue(f.key,e.target.value)}))),
+            error && h('p',{role:'alert'},error),
+            h('footer',null,
+              h('button',{type:'button',className:'ce-attach',disabled:busy,'aria-label':t('attach'),title:t('attach'),
+                onClick:()=>intake.picker.current.click()},h(IconPaperclipOutlineRegular,{size:18})),
+              h('small',{'aria-live':'polite'},intake.progress || (target.turn<target.lastTurn?t('cutHint'):'')),
+              h('button',{type:'button',disabled:busy&&!intake.progress,onClick:busy?intake.abort:cancel},t('cancel')),
+              h('button',{type:'button',className:'ce-primary',title:t('editHint'),'aria-description':t('editHint'),'aria-keyshortcuts':'Meta+Enter Control+Enter',disabled:busy||!canSend,onClick:send},t('resend'))))
+        }
+        for(const [name,id,view] of [
+          ['conversation.chat.selection-actions','chat-extras-selection',SelectionActions],
+          ['conversation.chat.user-actions','chat-extras-edit',EditAction],
+          ['shell.overlay','chat-extras-comment',AnnotationComposer],
+          ['conversation.input.overlay','chat-extras-notes',AnnotationList],
+          ['conversation.input.left','chat-extras-new-side',SideNewButton],
+        ]) ctx.effect(()=>ctx.slots.inject(name,()=>ctx.slots.register({name,id,locale:NS,order:20},view)),id)
+        ctx.effect(()=>{
+          const css=document.createElement('style')
+          css.textContent=`
+.ce,.ce *{corner-shape:round}
+.ce {--ink:var(--dsw-alias-label-primary,#1b1e21);--sub:var(--dsw-alias-label-tertiary,#909193);--line:var(--dsw-alias-border-l2,#eaeaea);--paper:var(--dsw-alias-bg-layer-2,#fff);--hover:var(--dsw-alias-interactive-bg-hover,#f3f3f3);font:13px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:var(--ink);box-sizing:border-box}
+.ce *, .ce *:before,.ce *:after{box-sizing:border-box}
+.ce button,button.ce{cursor:pointer;background:none;color:inherit;font:inherit;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.ce button:hover,button.ce:hover{background:var(--hover)}
+.ce button:focus-visible,button.ce:focus-visible{outline:2px solid #0784ff;outline-offset:-2px}
+.ce button:disabled{cursor:default;opacity:.5}
+.ce svg{flex:none}
+[data-selection-action-bar]:has(.ce-selection){background:transparent;border-radius:10px;overflow:visible;box-shadow:none}
+[data-selection-action-bar]:has(.ce-selection)>button:first-child{display:none}
+.ce-selection{display:inline-flex;background:var(--paper);box-shadow:0 3px 9px #00000015,0 0 0 .6px var(--line);border-radius:10px;overflow:hidden;white-space:nowrap}
+.ce-selection button{font-size:13px;font-weight:500;line-height:19px;padding:5px 8px}
+.ce-selection button+button{border-left:1px solid var(--line)}
+.ce-pencil + [role=tooltip]{background:#1b1e21;color:white;corner-shape:round;border-radius:99px;padding:6px 12px;line-height:17px;font-size:13px;box-shadow:0 5px 15px #0002}
+button.ce-new-side{width:26px;height:26px;border-radius:50%;color:var(--sub)}
+button.ce-pencil{color:var(--sub);width:26px;height:26px;border-radius:50%;margin:0 -4px}
+.ce-comment,.ce-panel{position:fixed;background:var(--paper);border:1px solid var(--line);z-index:2147483010;box-shadow:0 4px 15px #00000012,0 1px 3px #00000006}
+.ce-comment{display:flex;align-items:center;gap:8px;padding:7px 8px 7px 15px;border-radius:23px;min-height:44px;box-shadow:0 1px 4px #0000000a}
+.ce textarea{margin:0;background:transparent;color:inherit;resize:none;font:inherit;outline:none;border:0;padding:0;min-width:0;flex:1;line-height:21px;field-sizing:content;max-height:110px}
+.ce textarea::placeholder{color:var(--sub)}
+.ce .ce-up,.ce .ce-primary{border-radius:99px;background:var(--ink);color:var(--paper)}
+.ce .ce-up{width:28px;height:28px}
+.ce .ce-up:hover,.ce .ce-primary:hover{background:var(--ink);opacity:.84}
+.ce-error{position:absolute;top:100%;left:12px;background:var(--paper);padding:6px;border-radius:6px;color:#c2362e}
+::highlight(dsh-return-notes){background-color:rgba(137,82,230,.34)}
+::highlight(dsh-chat-notes){background-color:rgba(30,139,255,.32)}
+[data-composer-quote][data-ce-note]{display:none!important}
+[data-conversation-content] [data-ce-replaced]{display:none!important}
+.ce-strip{order:-1;display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;padding:0 10px;justify-content:flex-start}
+.ce .ce-origin,.ce-origin{color:light-dark(#6d45bf,#bda6ff);font-size:11px;font-weight:500}
+[data-conversation-variant=embedded] .ce-selection button{font-size:12px;padding:5px 7px}
+/* Only an annotation-only turn replaces the host bubble. Mixed messages
+   keep the native surface, with a quiet inline action beside the text. */
+[data-message-bubble]:has(> [data-slot-factory="conversation.user.text"]:only-child > :only-child > [data-slot="conversation.user.text.node"]:only-child > .ce-sent){background:transparent;padding:0;border:0;box-shadow:none}
+.ce-sent,.ce-edit-notes{display:inline-flex;max-width:100%;gap:6px;flex-wrap:wrap;align-items:center;vertical-align:middle;user-select:none}
+[data-ce-mark-space]{padding-top:var(--ce-mark-padding)!important}
+/* Source chooses hue; crossing panes changes only the fill. */
+button.ce.ce-mark{--ce-fill:#0785ff;--ce-outline:light-dark(#0667c9,#60afff);position:fixed;z-index:900;height:27px;min-width:27px;padding:0 5px;border-radius:50% 50% 50% 4px;background:var(--ce-fill);color:#fff;font:500 13px/1 -apple-system,sans-serif;font-variant-numeric:tabular-nums;box-shadow:0 0 0 1px #fff;user-select:none}
+button.ce.ce-mark[data-note-origin=side]{--ce-fill:#8955ff;--ce-outline:light-dark(#7040d9,#b59aff)}
+button.ce.ce-mark[data-cross]{
+  background:light-dark(color-mix(in srgb,var(--ce-fill) 10%,#fff),color-mix(in srgb,var(--ce-fill) 16%,#18181a));
+  color:var(--ce-outline);box-shadow:0 0 0 1.5px currentColor
+}
+.ce-mark + [role=tooltip]{z-index:2147483011;pointer-events:none;corner-shape:round;border-radius:8px;padding:5px 8px;background:light-dark(#fff,#2d2d2d);color:light-dark(#202124,#e2e2e2);border:1px solid light-dark(#e4e4e4,#404040);font:400 14px/20px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;box-shadow:0 2px 6px #0000000d;overflow:hidden}
+.ce-mark + [role=tooltip]>span{white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+body:has(.ce-selection,.ce-comment) .ce-mark + [role=tooltip]{display:none}
+body:has([data-selection-action-bar] .ce-selection) button.ce.ce-mark{visibility:hidden;pointer-events:none}
+.ce.ce-mark:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.ce-panel[data-note-origin=main] .ce-number{color:light-dark(#146cca,#76b8ff)}
+.ce-panel[data-note-origin=side] .ce-number{color:light-dark(#7145bf,#bc9bfc)}
+.ce .ce-summary{gap:5px;padding:0 10px 0 9px;min-height:29px;max-width:100%;border-radius:999px;border:1px solid light-dark(#e2e3e6,#484848);background:light-dark(#f6f6f7,#303030);color:light-dark(#292a2d,#e3e3e3);font:500 13px/20px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums;transition:background-color .12s,border-color .12s}
+.ce-summary .ce-count{font-size:12px;font-weight:400;line-height:inherit;font-variant-numeric:tabular-nums;color:light-dark(#61656c,#b6b7bc);margin-left:1px}
+.ce .ce-summary:hover,.ce .ce-summary[aria-expanded=true]{background:light-dark(#eeeef0,#353535);border-color:light-dark(#dadbde,#4b4b4b)}
+.ce-summary[data-note-origin=main] svg{color:light-dark(#2677ce,#83baff)}
+.ce-summary[data-note-origin=side] svg{color:light-dark(#7442bf,#bf9fff)}
+[data-slot="conversation.user.text.node"]:not(:only-child) > .ce-sent .ce-summary{min-height:24px;padding:0 5px;margin:0 2px 0 -4px;border:0;border-radius:6px;color:light-dark(#4b5363,#ceced2);background:transparent}
+[data-slot="conversation.user.text.node"]:not(:only-child) > .ce-sent .ce-summary:is(:hover,[aria-expanded=true]){background:light-dark(#0000000a,#ffffff0e)}
+[data-slot="conversation.user.text.node"]:not(:only-child) > .ce-sent:has(button+button) .ce-summary{padding:0 8px;margin:0;border-radius:99px;background:light-dark(#ffffffa8,#ffffff0d);box-shadow:inset 0 0 0 1px light-dark(#0000000d,#ffffff12)}
+[data-slot="conversation.user.text.node"]:not(:only-child) > .ce-sent:has(button+button) .ce-summary:is(:hover,[aria-expanded=true]){background:light-dark(#fff,#ffffff1a)}
+.ce-panel{--ink:light-dark(#202124,#e2e2e2);--sub:light-dark(#707378,#a5a5a5);--line:light-dark(#e9eaec,#404040);width:min(385px,100vw - 16px);max-height:321px;display:flex;flex-direction:column;overflow:hidden;padding:5px;border:0;border-radius:13px;background:light-dark(#fff,#2d2d2d);box-shadow:0 6px 24px #00000017,0 2px 5px #0000000a,0 0 0 1px light-dark(#0000000b,#ffffff08)}
+.ce-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent}
+.ce-scroll:hover,.ce-scroll:focus-within{scrollbar-color:light-dark(#0003,#ffffff30) transparent}
+.ce-scroll:focus-visible{outline:1px solid var(--line);outline-offset:-1px;border-radius:8px}
+.ce-scroll ol{margin:0;padding:0;list-style:none}
+.ce-row{position:relative;display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:6px;padding:9px 12px 10px 10px;line-height:19px;color:var(--sub);text-align:left}
+.ce-row+.ce-row,.ce-panel footer{border-top:1px solid var(--line)}
+.ce-number{min-width:1.3em;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;line-height:19px}
+.ce-details[role=button]{cursor:pointer;border-radius:5px}
+.ce-details:focus-visible{outline:2px solid #0784ff;outline-offset:2px}
+.ce-row:has(.ce-details:hover){background:light-dark(#00000006,#ffffff06);border-radius:8px}
+.ce-details small{font-size:12px;display:block;margin-top:6px}
+.ce-panel[data-sent] .ce-label{padding-right:28px}
+.ce-panel[data-sent] .ce-tools{opacity:1;pointer-events:auto}
+.ce-details{font-size:12px;font-weight:500;min-width:0}
+.ce-label{padding-right:54px}
+.ce-label .ce-origin{margin-left:7px}
+.ce-details p{color:var(--ink);font-size:13px;line-height:19px;font-weight:500;margin:0 0 7px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.ce-details p:last-child{margin-bottom:0}
+.ce-tools{position:absolute;top:6px;right:7px;display:flex;gap:2px;opacity:0;pointer-events:none}
+.ce-row:hover .ce-tools,.ce-row:focus-within .ce-tools{opacity:1;pointer-events:auto}
+@media (hover:none){.ce-tools{opacity:1;pointer-events:auto}}
+.ce-tools button{width:24px;height:24px;border-radius:7px}
+.ce-tools button:hover{color:var(--ink)}
+.ce-tools button:nth-child(2):hover{color:light-dark(#b32419,#ff9189)}
+.ce footer{display:flex;justify-content:flex-end;padding:5px 4px 0;gap:6px}
+.ce footer button{border-radius:10px;padding:4px 10px;font-size:12px}
+.ce-panel footer button{background:transparent;color:light-dark(#b32419,#ff9189)}
+.ce-panel footer button:hover{background:#dd332218}
+[data-chat-node-key]:has(> .ce-edit) > [data-slot="conversation.chat.node"]{display:none!important}
+.ce-edit{display:flex;flex-direction:column;gap:12px;width:100%;min-width:0;padding:12px;border-radius:20px;background:light-dark(#f4f4f5,#2c2c2c);color:light-dark(#222,#e1e1e1);font-size:14px;line-height:22px}
+.ce-edit textarea{display:block;flex:none;width:100%;min-height:36px;max-height:clamp(72px,38vh,420px);overflow-y:auto;overflow-wrap:anywhere;line-height:22px;font-weight:500;caret-color:currentColor;scrollbar-width:thin}
+.ce-edit .ce-assets{display:flex;align-items:center;gap:10px;overflow-x:auto;overscroll-behavior-x:contain;padding:5px;margin:-5px;scrollbar-width:thin}
+.ce-attachment{position:relative;display:flex;align-items:center;flex:none;gap:9px;height:58px;max-width:min(222px,95%);padding:0 13px 0 10px;border-radius:12px;background:light-dark(#fff,#383838);box-shadow:inset 0 0 0 1px light-dark(#0000000d,#ffffff0f)}
+.ce-attachment:has(img){padding:0;width:58px}
+.ce-attachment img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.ce-attachment span{min-width:0}
+.ce-attachment b,.ce-attachment small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font:500 13px/20px -apple-system,"PingFang SC",sans-serif}
+.ce-attachment small{font-size:11px;line-height:16px;font-weight:400;color:light-dark(#777,#b3b3b3)}
+.ce-attachment button{position:absolute;right:-4px;top:-4px;width:19px;height:19px;color:white;background:#262628e8;box-shadow:0 0 0 1px #ffffff40;border-radius:50%;opacity:0}
+.ce-attachment:hover button,.ce-attachment:focus-within button{opacity:1}
+.ce-attachment button:hover{background:#121214}
+@media(hover:none){.ce-attachment button{opacity:1}}
+.ce-edit-notes{align-self:flex-start}
+.ce-edit-notes .ce-summary{background:light-dark(#fff,#373737)}
+.ce-edit-fields{display:flex;flex-direction:column;gap:8px;max-height:clamp(80px,38vh,420px);overflow-y:auto;scrollbar-width:thin}
+.ce-edit-fields textarea:only-child{min-height:36px}
+.ce-edit-fields textarea:not(:only-child){min-height:22px}
+.ce-edit-fields textarea.ce-edit-quote{padding:3px 10px;border-left:3px solid light-dark(#9daedd,#8192bf);color:light-dark(#505e7f,#bdc9ec);font-size:13px;line-height:20px;min-height:26px;font-weight:400}
+.ce-edit-fields textarea::placeholder{color:light-dark(#858589,#9b9b9e);font-weight:400}
+.ce-panel .ce-local-comment{display:block;width:100%;margin:4px 0 0;padding:6px 9px;font:inherit;color:var(--ink);background:light-dark(#f5f5f6,#232323);border-radius:8px;box-shadow:inset 0 0 0 1px var(--line)}
+.ce-row:has(.ce-local-comment) .ce-tools{opacity:1;pointer-events:auto}
+.ce-edit footer{align-items:center;gap:6px;padding:0}
+.ce-edit footer button{padding:0 9px;height:28px;border-radius:10px;font-size:13px;font-weight:500;line-height:18px;box-shadow:inset 0 0 0 1px light-dark(#0002,#ffffff1a);background:light-dark(#fff6,#ffffff08)}
+.ce-edit footer button:hover{background:light-dark(#0001,#ffffff12)}
+.ce-edit footer .ce-attach{width:30px;height:30px;margin:-1px 0 -1px -3px;padding:0;border-radius:50%;background:transparent;box-shadow:none;color:light-dark(#62646b,#cdcdcf)}
+.ce-edit footer .ce-attach:hover{background:light-dark(#0001,#ffffff14);color:inherit}
+.ce-edit[data-drop]{box-shadow:inset 0 0 0 2px light-dark(#3975ed,#7aa5ff);background:light-dark(#edf3ff,#292f3b)}
+.ce-edit footer .ce-primary{border-radius:10px;background:light-dark(#232323,#e2e2e2);color:light-dark(#fff,#252525);box-shadow:none}
+.ce-edit footer .ce-primary:hover{background:light-dark(#393939,#fff);opacity:1}
+.ce-edit footer .ce-primary:disabled{opacity:.42}
+.ce-edit small{margin-right:auto;min-width:0;font-size:12px;line-height:17px;color:light-dark(#707074,#aaa)}
+.ce-edit p{margin:0;font-size:13px;line-height:18px;color:light-dark(#ac2c23,#ff9d94)}
+`
+          document.head.append(css)
+          return ()=>css.remove()
+        },'chat-extras: selection and annotation styles')
+
+        // ── 5 会话浏览器 ──────────────────────────────────────────────────
+        const SESSIONS_ADDRESS = 'dsh-resource://chat-extras/sessions'
+        const pinnedSessions = new Set()
+
+        function SessionsTab(props) {
+          const list = React.useSyncExternalStore(
+            callback => ctx.sessions.list.subscribe(callback),
+            () => ctx.sessions.list.getSnapshot(),
+          )
+          const [, bump] = React.useReducer(x => x + 1, 0)
+          const rows = (list.ids || []).map(id => list.byId[id]).filter(Boolean)
+          rows.sort((a, b) => (pinnedSessions.has(b.id) ? 1 : 0) - (pinnedSessions.has(a.id) ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
+          const rowStyle = { display: 'flex', gap: '8px', alignItems: 'center', padding: '6px 8px', borderRadius: '8px', width: '100%', border: 'none', background: 'transparent', color: 'inherit', textAlign: 'left', cursor: 'pointer', fontFamily: 'var(--dsw-font-family)', fontSize: 'var(--dsw-font-xs-13)' }
+          return h('div', { 'data-chat-extras-sessions': '', style: { padding: '8px', overflow: 'auto', height: '100%' } }, [
+            h('div', { key: 't', style: { fontWeight: 600, padding: '4px 8px' } }, props.t('sessionsTitle')),
+            rows.length === 0 ? h('div', { key: 'e', style: { opacity: 0.6, padding: '4px 8px' } }, props.t('sessionsEmpty')) : null,
+            ...rows.map(row => h('div', { key: row.id, style: { display: 'flex', alignItems: 'center' } }, [
+              h('button', { key: 'open', type: 'button', style: rowStyle, onClick: () => { ctx.uiWorkspace.openSession(row.id) } }, [
+                h('span', { key: 'i', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.displayTitle || row.title || row.id),
+                row.origin === 'side' ? h('span', { key: 'o', style: { opacity: 0.5, fontSize: '11px' } }, 'side') : null,
+              ]),
+              h('button', { key: 'pin', type: 'button', title: pinnedSessions.has(row.id) ? 'Unpin' : 'Pin', onClick: () => { pinnedSessions.has(row.id) ? pinnedSessions.delete(row.id) : pinnedSessions.add(row.id); bump() }, style: { border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', opacity: 0.6 } }, pinnedSessions.has(row.id) ? '★' : '☆'),
+            ])),
+          ])
+        }
+
+        ctx.effect(() => ctx.sidebarRightTabs.register({
+          id: 'chat-extras-sessions',
+          kind: 'chat-extras-sessions',
+          patterns: [`${SESSIONS_ADDRESS}**`],
+          canOpen: address => address.startsWith(SESSIONS_ADDRESS),
+          title: () => '会话',
+        }), 'chat-extras: sessions tab type')
+
+        ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab', key: 'chat-extras-sessions', locale: NS,
+        }, SessionsTab)), 'chat-extras: sessions tab body')
+
+        ctx.effect(() => ctx.commandUi.register({
+          name: 'pause',
+          label: () => '暂停',
+          description: () => '暂停正在进行的回合（步骤边界）',
+          available: () => true,
+          ui: { kind: 'action', run: session => { void fetch('/chat-extras/api/pause', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: session.sessionId }) }) } },
+        }), 'chat-extras: /pause command')
+
+        ctx.effect(() => ctx.commandUi.register({
+          name: 'resume',
+          label: () => '继续',
+          description: () => '继续被暂停的回合 / 会话',
+          available: () => true,
+          ui: { kind: 'action', run: session => { void fetch('/chat-extras/api/resume', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: session.sessionId }) }) } },
+        }), 'chat-extras: /resume command')
+
+        ctx.effect(() => ctx.commandUi.register({
+          name: 'sessions',
+          label: () => '会话浏览器',
+          description: () => '在侧边栏浏览并打开任意会话',
+          available: () => true,
+          ui: { kind: 'action', run: session => { ctx.sidebarRight.openResourceIn(session.sessionId, SESSIONS_ADDRESS) } },
+        }), 'chat-extras: /sessions command')
+
+        ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'chat-extras-rewind-picker', locale: NS,
+        }, RewindPicker)), 'chat-extras: rewind picker')
+
+        ctx.effect(() => ctx.commandUi.register({
+          name: 'rewind',
+          label: () => '撤回对话',
+          description: () => '回退对话到某条消息之前',
+          available: () => true,
+          ui: { kind: 'action', run: session => { void openRewind(session.sessionId) } },
+        }), 'chat-extras: /rewind command')
+      },
+    }
+  },
+})
