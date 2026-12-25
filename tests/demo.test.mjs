@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
 const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
@@ -41,6 +41,32 @@ test('Client registers the package ID, host and bundle files are present', () =>
   assert.ok(read(manifest.dsh.bundle.patch).includes('name: '+id))
   for(const lang of ['zh','en']) assert.ok(JSON.parse(read('locale/'+lang+'.json')).meta.title)
   assert.ok(host.includes('export function apply(ctx)'))
+})
+
+test('README version and ZIP downloads match the package prerelease tag', () => {
+  const { name, version } = JSON.parse(read('package.json'))
+  const tag = version.split('-')[1]
+  assert.match(tag, /^demo(?:\.\d+)?$/)
+  const homepage = read('README.md')
+  assert.ok(homepage.includes(`<code>${version}</code>`))
+  assert.ok(homepage.includes(`<code>${tag}</code>`))
+  const links = homepage.match(/https:\/\/[^\s")]+\.zip/g) ?? []
+  assert.ok(links.length > 0)
+  for (const link of links) {
+    assert.equal(link, `https://github.com/LeonChou-168/${name}/archive/refs/tags/${tag}.zip`)
+  }
+})
+
+test('The exported icon and all local documentation assets exist in the package', () => {
+  const icon = JSON.parse(read('package.json')).exports['./icon']
+  assert.match(read(icon), /<svg\b[^>]+viewBox="/)
+  for (const file of ['README.md', 'docs/DETAIL.md']) {
+    const base = new URL('../' + file, import.meta.url)
+    for (const [, path] of read(file).matchAll(/(?:src|srcset|href)="([^"]+)"/g)) {
+      const url = new URL(path, base)
+      if (url.protocol === 'file:') assert.ok(statSync(url).isFile(), path)
+    }
+  }
 })
 
 test('192 combinations of Markdown, mixed line endings and comments round trip unchanged', () => {

@@ -1,53 +1,60 @@
-# DSH Chat Extras · demo
-
-在 DeepSeek Harness 里选中一段回答，就能直接评论、带到独立侧聊，或把讨论结果带回主聊。修改已发送的提问时，编辑框在原消息的位置展开。
-
-**简洁、直观、精准、优雅。** 平时只显示序号；悬停预览评论，点击才高亮原文。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/markers-dark.png">
-  <img src="assets/markers-light.png" alt="主聊蓝色、侧聊紫色；当前会话用实心，跨聊使用轻填充描边" width="500">
-</picture>
-
-## 试用
-
-1. **划选原文**：在回答中选中文字，选择「添加到对话」或「在侧边聊天中提问」。评论可留空，按 Enter 加入草稿，不会直接发送。
-2. **在两栏间讨论**：同一个主会话复用一个独立侧聊。继续引入文字只追加草稿。侧聊也可划选，再点「加回主对话」。
-3. **管理注释**：主聊、侧聊按选文来源分开计数。点输入框里的「主聊注释」或「侧聊注释」查看列表，点选文定位，点铅笔改评论。「全部移除」仅清空当前组。
-4. **原位编辑**：点已发提问旁的铅笔，可修改正文、引用、注释和附件。Enter 换行，⌘ / Ctrl + Enter 重发，Esc 取消。
+<p align="center">
+  <img src="icon.svg" width="76" height="76" alt="蓝紫双气泡">
+</p>
+<h1 align="center">DSH Chat Extras</h1>
+<p align="center">在 DeepSeek Harness 里，选中原文加注释，去侧聊追问，在原处修改提问。</p>
+<p align="center">
+  <a href="https://github.com/LeonChou-168/dsh-chat-extras/archive/refs/tags/demo.1.zip">下载 demo.1</a>　·　<a href="#安装">安装</a>　·　<a href="docs/DETAIL.md">使用指南</a>　·　<a href="https://github.com/LeonChou-168/dsh-chat-extras/issues">反馈问题</a>
+</p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/notes-dark.png">
-  <img src="assets/notes-light.png" alt="侧聊注释列表：选文、评论和当前组的全部移除操作" width="410">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/cover-dark.png">
+  <img src="assets/cover-light.png" alt="在主聊选中「全局快捷键」，在侧聊讨论其他记录方式，再把「划词浮层」带回主聊。">
 </picture>
 
-| 选文来源 | 留在本栏 | 送往另一栏 |
-| --- | --- | --- |
-| 主聊 | 蓝色实心 | 蓝色轻填充描边 |
-| 侧聊 | 紫色实心 | 紫色轻填充描边 |
+## 从一句话开始
 
-> **重发前请确认影响范围。** 在原会话中重发会替换该轮及后续对话，不创建分支，也不撤销已执行的文件操作。原始日志保留，但 demo 不提供编辑历史恢复。单独的 `/rewind` 命令则可能恢复文件，二者不同。
+**给原文加注释。** 选中「收件箱」，点「添加到对话」，写下「先不做自动分类」。按 Enter 存入草稿，等其他意见写好再一起发。
+
+**去侧聊追问。** 选中「全局快捷键」，点「在侧边聊天中提问」，追问「除了快捷键，阅读网页时还能怎么记？」后续选文会追加到同一个侧聊，不复制整段对话。
+
+**把结论带回来。** 选中侧聊回答里的「划词浮层」，点「加回主对话」。主聊草稿会按来源分组，点「侧聊注释」即可回看原句。
+
+蓝色序号来自主聊，紫色来自侧聊。实心表示留在本栏，浅色填充加描边表示跨栏。悬停看评论，点击才高亮原文。
+
+## 在原处修改提问
+
+点已发提问旁的铅笔，直接修改文字、引用、注释和附件。按 Esc 取消，或用 ⌘ / Ctrl + Enter 在原会话重发。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/editor-dark.png">
+  <img src="assets/editor-light.png" width="546" alt="在原来的提问中补上「先只考虑桌面端」，右下角可取消或发送。">
+</picture>
+
+> **重发会替换这条提问及后续对话。** 不会新建分支，也不会撤销已执行的文件操作。原始日志保留，但插件不提供编辑历史恢复。
 
 ## 安装
 
-- 验证环境：DeepSeek Harness `0.3.0-rc.4`。需要宿主提供会话、文件上传、聊天界面及右侧栏能力，并启用侧聊插件。其他版本尚未验证。
-- 下载并解压 demo 包，或检出此仓库的 `demo` 标签。在 DSH 插件管理中使用本地安装方式，选择包含 `package.json` 和 `cordis.patch.yml` 的目录。启用后完全退出并重开 DSH。
-- 已装同名开发版时，先备份并切换来源，不要同时加载两份。运行插件无需单独构建。
+演示环境：DeepSeek Harness CLI `0.3.0-rc.4`，本地模拟会话。其他宿主版本尚未验证。
 
-## 数据与限制
+1. 启用 DSH 官方侧聊插件，[下载并解压 demo.1](https://github.com/LeonChou-168/dsh-chat-extras/archive/refs/tags/demo.1.zip)。
+2. 在 DSH 插件管理中选择本地安装，指定包含 `package.json` 和 `cordis.patch.yml` 的目录。
+3. 启用插件，完全退出并重开 DSH。无需构建。已安装同名版本时，请先备份并切换来源，不要同时加载两份。
 
-注释以 Markdown 引用随消息发送；跨栏引用只带入选文和评论，不会复制整个会话。定位坐标保存在本机，最近 400 个位置和 400 条消息映射滚动更新。旧缓存缺失或原文尚未加载时，重复文本的定位可能不准确。
+<details>
+<summary>注释、定位和本地文件</summary>
 
-插件还提供 `/pause`、`/resume`、`/sessions` 和 `/rewind`。为支持撤回，宿主端可能将部分文件修改前的内容保存到本机 DSH 数据目录下的 `chat-extras/rewind`。请勿分享该目录。
+选文和评论会随消息作为 Markdown 引用发送。定位坐标保存在本机，最近 400 个位置和 400 条消息映射滚动更新。旧缓存缺失或原文尚未加载时，重复文本的定位可能不准确。
 
-[详细使用说明](docs/DETAIL.md) · [图标许可](docs/LUCIDE-LICENSE.txt)
+单独的 <code>/rewind</code> 命令可能恢复文件。为支持撤回，插件可能把文件修改前的内容保存在 DSH 数据目录的 <code>chat-extras/rewind</code> 下。请勿分享该目录。
 
-## 开发与验证
+</details>
 
-`client.js` 是 DSH 客户端入口，`index.js` 负责宿主端消息与附件处理。使用 Node.js 22 或更高版本，在仓库根目录运行：
+<details>
+<summary>开发与验证</summary>
 
-```sh
-npm test
-```
+客户端入口是 <code>client.js</code>，宿主端入口是 <code>index.js</code>。使用 Node.js 22 或更高版本，在仓库根目录运行 <code>npm test</code>。测试无需安装依赖、启动 DSH 或调用模型。
 
-测试使用 Node 内置测试框架，无需下载依赖、启动 DSH 或调用模型。Git 标签为 `demo`，包版本为 `0.3.17-demo`，对应验收通过的 0.3.17 界面和交互。
+Git 标签为 <code>demo.1</code>，包版本为 <code>0.3.17-demo.1</code>。界面中的部分操作图标来自 Lucide，见<a href="docs/LUCIDE-LICENSE.txt">许可说明</a>。
+
+</details>
