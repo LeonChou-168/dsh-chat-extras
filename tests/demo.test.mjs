@@ -134,3 +134,20 @@ test('Overlapping markers stay above the text at narrow and wide sizes', () => {
     assert.equal(markPosition({...r,top:4},area,27,[],[]),null)
   }
 })
+
+test('Market screenshots and transparent tile have valid PNG dimensions', () => {
+  const png = file => {
+    const bytes = readFileSync(new URL('../' + file, import.meta.url))
+    assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', file)
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), color: bytes[25] }
+  }
+  assert.deepEqual(png('assets/icon-180.png'), { width: 180, height: 180, color: 6 })
+  const shots = JSON.parse(read('screenshots.json'))
+  assert.ok(Array.isArray(shots) && shots.length >= 1 && shots.length <= 8)
+  assert.equal(new Set(shots).size, shots.length)
+  for (const file of shots) {
+    assert.match(file, /^assets\/[\w-]+\.png$/)
+    const { width, height } = png(file)
+    assert.equal(width * 63, height * 110, file)
+  }
+})

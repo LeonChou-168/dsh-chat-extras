@@ -2,6 +2,12 @@
   "name": "dsh-chat-extras",
   "version": "0.3.17-demo.1",
   "description": "DeepSeek Harness 对话增强：原位编辑、双向划选注释和独立侧聊。",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LeonChou-168/dsh-chat-extras.git"
+  },
+  "homepage": "https://github.com/LeonChou-168/dsh-chat-extras#readme",
+  "bugs": { "url": "https://github.com/LeonChou-168/dsh-chat-extras/issues" },
   "scripts": {
     "test": "node --check client.js && node --check index.js && node --test tests/*.test.mjs"
   },
@@ -13,7 +19,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "assets/*.png", "tests/*.test.mjs"],
+  "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "screenshots.json", "assets/*.png", "tests/*.test.mjs"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
