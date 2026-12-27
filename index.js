@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { setupSidechat } from './sidechat.js'
 
 export const name = 'chat-extras'
 export const inject = ['webServer']
@@ -165,6 +166,7 @@ async function readPrompts(session, requestedId) {
 }
 
 export function apply(ctx) {
+  const sidechatStatus = setupSidechat(ctx)
   /** Paused sessions: sessionId -> Set<resolve>, released by /resume or a new user message. */
   const paused = new Map()
   const pauseWaiters = new Map()
@@ -192,6 +194,10 @@ export function apply(ctx) {
     try {
       const url = new URL(req.url || '/', 'http://local')
       const path = url.pathname.slice(API_PREFIX.length) || '/'
+
+      if (req.method === 'GET' && path === '/sidechat') {
+        return send(res, 200, { status: sidechatStatus() })
+      }
 
       if (req.method === 'GET' && path === '/candidates') {
         const sessionId = url.searchParams.get('sessionId') || ''
@@ -329,7 +335,7 @@ export function apply(ctx) {
     }
   }
 
-  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: API_PREFIX, handler }), 'chat-extras: rewind api')
+  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: API_PREFIX, auth: 'required', handler }), 'chat-extras: rewind api')
 
   // V4 validates developer/message against a live turn AND step on reopen.
   // Bind the cut to the exact prompt admitted by the driver. Never append it

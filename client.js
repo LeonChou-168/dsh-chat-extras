@@ -7,6 +7,11 @@ window.__ModuleLoader__.load({
     const NS = 'chatExtras'
     const zh = {
       ask: '在侧边聊天中提问',
+      sideInstalling: '正在安装「侧栏对话」，请稍后重试。',
+      sideRestart: '请重启 DSH 以加载「侧栏对话」。',
+      sideDisabled: '请在插件中启用「侧栏对话」。',
+      sideMissing: '请在插件中安装或启用官方「侧栏对话」。',
+      sideFailed: '「侧栏对话」安装失败，请检查网络后重启 DSH。',
       failed: '创建侧边对话失败',
       annotate: '添加到对话', selected: '所选文本：', comment: '评论：', save: '添加到草稿',
       busy: '暂时不能修改草稿，请稍后重试。', editNote: '编辑评论', manage: '管理注释', locate:'定位原文',notFound:'请先加载对应的原文，再点选文定位。',oneNote:'条注释', manyNotes:'条注释',
@@ -38,6 +43,11 @@ window.__ModuleLoader__.load({
     }
     const en = {
       ask: 'Ask in side chat',
+      sideInstalling: 'Installing Side Chat. Try again shortly.',
+      sideRestart: 'Restart DSH to load Side Chat.',
+      sideDisabled: 'Enable Side Chat in Plugins.',
+      sideMissing: 'Install or enable the official Side Chat plugin.',
+      sideFailed: 'Side Chat setup failed. Check your connection and restart DSH.',
       failed: 'Could not open the side chat',
       annotate: 'Add to chat', selected: 'Selected text:', comment: 'Comment:', save: 'Add to draft',
       busy: 'The draft is unavailable. Please try again.', editNote: 'Edit comment', manage: 'Manage annotations', locate:'Show in chat',notFound:'Load the original message, then select the text again.',oneNote:'annotation', manyNotes:'annotations',
@@ -167,7 +177,26 @@ window.__ModuleLoader__.load({
         // Keep the full quote in the DSH draft. The dock, editor and marks are views
         // of that draft, never a second list to synchronize after send/undo/delete.
         const { createPortal } = require('react-dom')
-        const { Tooltip, IconNewChatOutlineRegular, IconPaperclipOutlineRegular, IconCheckOutlineMedium, FileTypeIcon, fileExtension, fileSizeText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
+        let primitives = {}
+        try {
+          primitives = require('@deepseek-ai/dsh-client-ui-primitives/client') ?? {}
+        } catch (error) {
+          const message = String(error?.message)
+          if (!error?.code?.includes('MODULE_NOT_FOUND') && !(message.includes('dsh-client-ui-primitives/client') && message.includes('missed the module table'))) throw error
+        }
+        const lineIcon = path => ({size}) => h('svg',{
+          width:size,height:size,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',
+          strokeWidth:1.7,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true
+        },h('path',{d:path}))
+        const {
+          Tooltip = ({children,label,disabled}) => disabled ? children : React.cloneElement(children,{title:label}),
+          IconCheckOutlineMedium = lineIcon('M4 12l5 5L20 6'),
+          IconNewChatOutlineRegular = lineIcon('M5 3h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8l-5 3V5a2 2 0 0 1 2-2ZM8 11h8m-4-4v8'),
+          IconPaperclipOutlineRegular = lineIcon('M7 12v5a5 5 0 0 0 10 0V6a3 3 0 0 0-6 0v11a1 1 0 0 0 2 0V8'),
+          FileTypeIcon = lineIcon('M5 2h9l5 5v15H5ZM14 2v6h5'),
+          fileExtension = name => name.match(/\.([^.]+)$/)?.[1] || '',
+          fileSizeText = bytes => Number.isFinite(bytes) ? bytes + ' B' : ''
+        } = primitives
         // Lucide 0.468.0, ISC. See docs/LUCIDE-LICENSE.txt.
         const icons = {"pencil":[["path",{"d":"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z","key":"1a8usu"}],["path",{"d":"m15 5 4 4","key":"1mk7zo"}]],"arrow-up":[["path",{"d":"m5 12 7-7 7 7","key":"hav0vg"}],["path",{"d":"M12 19V5","key":"x0mq9r"}]],"trash-2":[["path",{"d":"M3 6h18","key":"d0wm0j"}],["path",{"d":"M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6","key":"4alrt4"}],["path",{"d":"M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2","key":"v07s0e"}],["line",{"x1":"10","x2":"10","y1":"11","y2":"17","key":"1uufr5"}],["line",{"x1":"14","x2":"14","y1":"11","y2":"17","key":"xtxkd"}]],"ellipsis":[["circle",{"cx":"12","cy":"12","r":"1","key":"41hilf"}],["circle",{"cx":"19","cy":"12","r":"1","key":"1wjl8i"}],["circle",{"cx":"5","cy":"12","r":"1","key":"1pcz8c"}]],"message-square-text":[["path",{"d":"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z","key":"1lielz"}],["path",{"d":"M13 8H7","key":"14i4kc"}],["path",{"d":"M17 12H7","key":"16if0g"}]],"x":[["path",{"d":"M18 6 6 18","key":"1bl5f8"}],["path",{"d":"m6 6 12 12","key":"d8bk6v"}]]}
         function icon(name, size = 15) {
@@ -455,7 +484,7 @@ window.__ModuleLoader__.load({
                 if (pending === state) show(null)
               } catch (err) {
                 console.warn('[chat-extras] open side with note',err)
-                setError(t('failed'))
+                setError(t(err?.sidechatHint || 'failed'))
               } finally { savingRef.current=false; setSaving(false) }
               return
             }
@@ -546,8 +575,22 @@ window.__ModuleLoader__.load({
           return () => { stopped = true; onTabs(); onMain() }
         }, 'chat-extras: one side chat per main conversation')
 
+        const sideReady = () => !!ctx.sidebarRightTabs.get('sidechat')
+        async function checkSidechat() {
+          if (sideReady()) return
+          let status
+          try {
+            const response = await fetch('/chat-extras/api/sidechat', {cache:'no-store'})
+            if (response.ok) status = (await response.json()).status
+          } catch {}
+          if (sideReady()) return
+          const hints = {installing:'sideInstalling', restart:'sideRestart', disabled:'sideDisabled', failed:'sideFailed'}
+          throw Object.assign(new Error('Side Chat unavailable'), {sidechatHint:hints[status] || 'sideMissing'})
+        }
         async function ask(sessionId, initialize, fresh = false) {
           const main = mainId()
+          if (!sideReady()) await checkSidechat()
+          if (mainId() !== main) throw new Error('main conversation changed')
           if (!main || opening.has(main)) throw new Error('sidebar busy')
           if (sessionId !== main && !isSide(rootFor(sessionId))) throw new Error('source no longer visible')
           const source = ctx.sessions.list.getSnapshot().byId[main]
@@ -581,7 +624,7 @@ window.__ModuleLoader__.load({
         function newSide(source) {
           if (!source) return
           ask(source, undefined, true).catch(err => {
-            inputFor(source)?.notify('error', ctx.locale.bind(NS)('failed'))
+            inputFor(source)?.notify('error', ctx.locale.bind(NS)(err?.sidechatHint || 'failed'))
             console.warn('[chat-extras] new side',err)
           })
         }
@@ -592,21 +635,35 @@ window.__ModuleLoader__.load({
           const cmd = { name:'side', label:()=>t('newSide'), description:()=>t('newSideDesc'),
             available:()=>true, ui:{kind:'action',run:s=>newSide(s.sessionId)} }
           const registry = ctx.commandUi.live?.contributions
-          const previous = registry?.get('side')
-          let installed
-          if (previous?.ui?.kind === 'action') {
-            installed = {...previous,...cmd}
-            registry.set('side',installed)
+          let installed, previous, fallback
+          const sync = () => {
+            const current = registry?.get('side')
+            if (!sideReady()) {
+              if (installed && current === installed) registry.set('side',previous)
+              installed = previous = undefined
+              fallback?.()
+              fallback = undefined
+            } else if (current?.ui?.kind === 'action') {
+              if (current === installed) return
+              fallback?.()
+              fallback = undefined
+              previous = current
+              installed = {...current,...cmd}
+              registry.set('side',installed)
+            } else if (!fallback && !registry?.has('newside')) {
+              fallback = ctx.commandUi.register({...cmd, name:'newside'})
+            }
           }
-          const dispose = installed ? () => {} : ctx.commandUi.register({...cmd, name:'newside'})
+          const unsubscribe = ctx.sidebarRightTabs.subscribe(sync)
+          sync()
           const start = e => {
-            if (!e.target.closest?.('[data-better-sidechat-new],[data-better-sidechat-quick-new],[data-sidebar-right-guide-entry="sidechat"] > button:first-child')) return
+            if (!sideReady() || !e.target.closest?.('[data-better-sidechat-new],[data-better-sidechat-quick-new],button[data-sidebar-right-guide-entry="sidechat"],[data-sidebar-right-guide-entry="sidechat"] > button:first-child')) return
             if (!mainId()) return
             e.preventDefault(); e.stopPropagation(); newSide(mainId())
           }
           document.addEventListener('click',start,true)
           return () => {
-            dispose(); document.removeEventListener('click',start,true)
+            unsubscribe(); fallback?.(); document.removeEventListener('click',start,true)
             if (installed && registry.get('side') === installed) registry.set('side',previous)
           }
         }, 'chat-extras: independent sidebar command')
@@ -1662,6 +1719,7 @@ window.__ModuleLoader__.load({
 .ce svg{flex:none}
 [data-selection-action-bar]:has(.ce-selection){background:transparent;border-radius:10px;overflow:visible;box-shadow:none}
 [data-selection-action-bar]:has(.ce-selection)>button:first-child{display:none}
+[data-selection-action-bar]:has(.ce-selection) [data-plugin="@deepseek-ai/dsh-client-ui-sidechat"]>button{display:none}
 .ce-selection{display:inline-flex;background:var(--paper);box-shadow:0 3px 9px #00000015,0 0 0 .6px var(--line);border-radius:10px;overflow:hidden;white-space:nowrap}
 .ce-selection button{font-size:13px;font-weight:500;line-height:19px;padding:5px 8px}
 .ce-selection button+button{border-left:1px solid var(--line)}

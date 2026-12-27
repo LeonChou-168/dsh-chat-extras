@@ -35,12 +35,15 @@ const text = value => ({type:'text', text:value})
 
 test('Client registers the package ID, host and bundle files are present', () => {
   const manifest = JSON.parse(read('package.json'))
+  assert.equal(manifest.engines.dsh, '>=0.3.0-rc.4')
+  assert.ok(!manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-primitives'))
   let id
   runInNewContext(client, {window:{__ModuleLoader__:{load:spec=>{id=spec.id}}}})
   assert.equal(id,manifest.name)
   assert.ok(read(manifest.dsh.bundle.patch).includes('name: '+id))
   for(const lang of ['zh','en']) assert.ok(JSON.parse(read('locale/'+lang+'.json')).meta.title)
   assert.ok(host.includes('export function apply(ctx)'))
+  assert.match(host, /kind: 'prefix', path: API_PREFIX, auth: 'required'/)
 })
 
 test('README version and ZIP downloads match the package prerelease tag', () => {

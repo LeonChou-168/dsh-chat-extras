@@ -4,7 +4,7 @@
 <h1 align="center">DSH Chat Extras</h1>
 <p align="center">在 DeepSeek Harness 里，选中原文加注释，去独立侧聊追问，把结论带回主聊。</p>
 <p align="center">
-  <a href="https://github.com/LeonChou-168/dsh-chat-extras/archive/refs/tags/demo.1.zip">下载 demo.1</a>　·　<a href="#安装">安装</a>　·　<a href="docs/DETAIL.md">使用指南</a>　·　<a href="https://github.com/LeonChou-168/dsh-chat-extras/issues">反馈问题</a>
+  <a href="#安装">安装 demo.2</a>　·　<a href="docs/DETAIL.md">使用指南</a>　·　<a href="https://github.com/LeonChou-168/dsh-chat-extras/issues">反馈问题</a>
 </p>
 
 <picture>
@@ -35,19 +35,18 @@
 
 ## 安装
 
-演示环境：DeepSeek Harness CLI `0.3.0-rc.4` 的 Web 配置，官方侧聊插件 `0.2.3-alpha.3`，本地模拟会话。其他宿主版本尚未验证。
+需要 DSH `0.3.0-rc.4` 或更高版本。首次启用「对话增强」时，如果当前配置缺少官方「侧栏对话」，插件会通过 DSH 插件管理器联网安装并启用它。两个插件可以分别更新和卸载。
 
-1. 启用 DSH 官方侧聊插件，[下载并解压 demo.1](https://github.com/LeonChou-168/dsh-chat-extras/archive/refs/tags/demo.1.zip)。
-2. 在 DSH 插件管理中选择本地安装，指定包含 `package.json` 和 `cordis.patch.yml` 的目录。
-3. 启用插件，完全退出并重开 DSH。无需构建。已安装同名版本时，请先备份并切换来源，不要同时加载两份。
+解压安装包，在 DSH 插件管理中选择「本地安装」，选中包含 `package.json` 和 `cordis.patch.yml` 的目录并启用。若 DSH 提示重启，请完全退出后重开。已安装同名版本时，请先备份并切换来源。
+
+已安装的侧聊沿用原版本和开关。若你曾停用或移除它，可在插件管理中手动恢复。详见[侧聊安装与更新](docs/DETAIL.md#侧聊安装与更新)。
 
 <details>
 <summary>使用命令行安装到 Web 配置</summary>
 
-在目标 Web 配置中启用官方侧聊插件后，可用 Git 克隆指定版本并从本地目录安装。与上面的图形界面安装方式二选一。
+在解压后的 `dsh-chat-extras` 目录的上一级运行以下命令。与图形界面安装方式二选一。
 
 ```sh
-git clone --depth 1 --branch demo.1 https://github.com/LeonChou-168/dsh-chat-extras.git
 dsh plugin --profile web add ./dsh-chat-extras
 ```
 
@@ -69,6 +68,6 @@ dsh plugin --profile web add ./dsh-chat-extras
 
 客户端入口是 <code>client.js</code>，宿主端入口是 <code>index.js</code>。使用 Node.js 22 或更高版本，在仓库根目录运行 <code>npm test</code>。测试无需安装依赖、启动 DSH 或调用模型。
 
-Git 标签为 <code>demo.1</code>，包版本为 <code>0.3.17-demo.1</code>。界面中的部分操作图标来自 Lucide，见<a href="docs/LUCIDE-LICENSE.txt">许可说明</a>。
+包版本为 <code>0.3.17-demo.2</code>。发布 <code>demo.2</code> 标签后可[下载对应源码](https://github.com/LeonChou-168/dsh-chat-extras/archive/refs/tags/demo.2.zip)。已在 DSH CLI `0.3.0-rc.4` 的隔离 Web 配置中使用模拟会话验证。界面中的部分操作图标来自 Lucide，见<a href="docs/LUCIDE-LICENSE.txt">许可说明</a>。
 
 </details>

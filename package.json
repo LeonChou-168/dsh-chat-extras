@@ -1,7 +1,8 @@
 {
   "name": "dsh-chat-extras",
-  "version": "0.3.17-demo.1",
-  "description": "DeepSeek Harness 对话增强：原位编辑、双向划选注释和独立侧聊。",
+  "version": "0.3.17-demo.2",
+  "description": "原位编辑、双向划选注释和独立侧聊。首次启用时自动补装缺少的官方「侧栏对话」。",
+  "engines": { "dsh": ">=0.3.0-rc.4" },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/LeonChou-168/dsh-chat-extras.git"
@@ -9,7 +10,7 @@
   "homepage": "https://github.com/LeonChou-168/dsh-chat-extras#readme",
   "bugs": { "url": "https://github.com/LeonChou-168/dsh-chat-extras/issues" },
   "scripts": {
-    "test": "node --check client.js && node --check index.js && node --test tests/*.test.mjs"
+    "test": "node --check client.js && node --check index.js && node --check sidechat.js && node --test tests/*.test.mjs"
   },
   "private": true,
   "type": "module",
@@ -19,7 +20,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "screenshots.json", "assets/*.png", "tests/*.test.mjs"],
+  "files": ["index.js", "sidechat.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "screenshots.json", "assets/*.png", "tests/*.test.mjs"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
@@ -32,7 +33,6 @@
         "@deepseek-ai/dsh-client-ui-chat",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-renderer",
-        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
     }
