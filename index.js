@@ -142,7 +142,9 @@ function rebuildContent(original, body, additions=[]) {
 }
 async function readPrompts(session, requestedId) {
   const revision = Number(session.seq)
-  const events = await session.readEvents(0, revision)
+  const events = typeof session.readEvents === 'function'
+    ? await session.readEvents(0, revision)
+    : session.snapshotEvents(0, revision)
   const visible = new Set(session.surface.nodes.map(Number))
   const candidates = []
   let turn = 0, lastTurn = 0, first = false

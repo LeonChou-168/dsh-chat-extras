@@ -5,12 +5,16 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const NS = 'chatExtras'
+    const capabilities = { legacy:false, localPane:false, plainDraft:false, editing:true }
+    const { legacy, localPane, plainDraft, editing:canEditHistory } = capabilities
+    const sideKind = localPane ? 'chat-extras-side' : 'sidechat'
     const zh = {
       ask: '在侧边聊天中提问',
       sideInstalling: '正在安装「侧栏对话」，请稍后重试。',
       sideRestart: '请重启 DSH 以加载「侧栏对话」。',
       sideDisabled: '请在插件中启用「侧栏对话」。',
       sideMissing: '请在插件中安装或启用官方「侧栏对话」。',
+      sideTitle: '侧边聊天',
       sideFailed: '「侧栏对话」安装失败，请检查网络后重启 DSH。',
       failed: '创建侧边对话失败',
       annotate: '添加到对话', selected: '所选文本：', comment: '评论：', save: '添加到草稿',
@@ -47,6 +51,7 @@ window.__ModuleLoader__.load({
       sideRestart: 'Restart DSH to load Side Chat.',
       sideDisabled: 'Enable Side Chat in Plugins.',
       sideMissing: 'Install or enable the official Side Chat plugin.',
+      sideTitle: 'Side chat',
       sideFailed: 'Side Chat setup failed. Check your connection and restart DSH.',
       failed: 'Could not open the side chat',
       annotate: 'Add to chat', selected: 'Selected text:', comment: 'Comment:', save: 'Add to draft',
@@ -78,12 +83,11 @@ window.__ModuleLoader__.load({
       sessionPinned: 'Pinned',
     }
 
-    /** The resource address the official sidechat plugin uses for a child session. */
-    const sidechatAddress = id => 'dsh-resource://sidechat/session/' + encodeURIComponent(id)
+    const sidechatAddress = id => 'dsh-resource://' + sideKind + '/session/' + encodeURIComponent(id)
 
     return {
       name: 'chat-extras',
-      inject: ['slots', 'locale', 'fileUpload', 'sessions', 'uiConversation', 'conversation', 'sidebarRight', 'sidebarRightTabs', 'commandUi', 'uiWorkspace', 'workspaces'],
+      inject: ['slots', 'locale', 'fileUpload', 'sessions', 'uiConversation', 'conversation', 'sidebarRight', 'sidebarRightTabs', 'commandUi', 'uiWorkspace', 'workspaces', ...(localPane ? ['resources'] : [])],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'chat-extras: dictionaries')
 
@@ -408,6 +412,14 @@ window.__ModuleLoader__.load({
           return h(React.Fragment,null,h(MarkerLayer,{t,editing:!!state}),state && bodyPortal(h(CommentBox,{key:state.id,state,t})))
         }
         function putNote(input, state, body, t) {
+          if (plainDraft) {
+            const snapshot = input?.state.getSnapshot()
+            if (snapshot?.phase !== 'plain' || snapshot.occurrences?.length) return false
+            const prefix = snapshot.draft && !snapshot.draft.endsWith('\n\n') ? '\n\n' : ''
+            const quote = format(noteText(state.text, body, state.route))
+            const end = snapshot.draft.length
+            return input.actions.insertText(prefix + quote + '\n\n', {start:end,end,draftRev:snapshot.draftRev})
+          }
           if (!input?.draftSnapshot || input.state.getSnapshot().phase !== 'plain') return false
           if (state.editing) return changeNotes(input, state.id, body, state.sessionId)
           const raw = noteText(state.text, body, state.route)
@@ -420,7 +432,9 @@ window.__ModuleLoader__.load({
           // A retained caret may be in the middle of text or before an older
           // quote. Append after the whole draft to preserve text and numbering.
           if (state.route === 'forward' && draft.text.length) {
-            if (draft.command || !input.canInsertReferences()) return false
+            if (draft.command) return false
+            if (typeof input.canInsertReferences !== 'function') return input.insertQuote(raw,summary)
+            if (!input.canInsertReferences()) return false
             const encoded = format(raw)
             const quote = {offset:draft.text.length,length:encoded.length,text:raw,summary}
             input.setDraft({...draft,text:draft.text + encoded + ' ',quotes:[...(draft.quotes || []),quote]})
@@ -530,7 +544,7 @@ window.__ModuleLoader__.load({
           const rows = ctx.sidebarRight.tabsIn(main)
           const result = []
           for (const tab of rows) {
-            if (tab.kind !== 'sidechat' || !tab.contentId?.startsWith(prefix)) continue
+            if (tab.kind !== sideKind || !tab.contentId?.startsWith(prefix)) continue
             let id
             try { id = decodeURIComponent(tab.contentId.slice(prefix.length)) } catch { continue }
             if (id && id !== main) result.push({ tabId:tab.id, id })
@@ -575,9 +589,60 @@ window.__ModuleLoader__.load({
           return () => { stopped = true; onTabs(); onMain() }
         }, 'chat-extras: one side chat per main conversation')
 
-        const sideReady = () => !!ctx.sidebarRightTabs.get('sidechat')
+        if (localPane) registerEmbeddedPane()
+        function registerEmbeddedPane() {
+          const prefix = sidechatAddress('')
+          const slot = 'chat-extras.embedded'
+          const title = () => ctx.locale.bind(NS)('sideTitle')
+          const parse = address => {
+            if (!address.startsWith(prefix)) return
+            try {
+              const id = decodeURIComponent(address.slice(prefix.length))
+              if (id && !/[/?#]/.test(id)) return id
+            } catch {}
+          }
+          ctx.effect(() => ctx.resources.register({
+            protocol: sideKind,
+            async *open(address, {signal}) {
+              const id = parse(address)
+              if (!id || signal.aborted) return
+              let ref
+              try {
+                ref = ctx.sessions.retain(id, {source:'chatExtras', facets:{conversation:true}, signal})
+                await ref.ready
+                if (signal.aborted) return
+                yield {ok:true, value:ref}
+                if (!signal.aborted) await new Promise(done => signal.addEventListener('abort',done,{once:true}))
+              } catch (error) {
+                if (!signal.aborted) yield {ok:false,error}
+              } finally { ref?.release() }
+            }
+          }), 'chat-extras: embedded session lifetime')
+          ctx.effect(() => ctx.sidebarRightTabs.register({
+            id:sideKind,kind:sideKind,patterns:[prefix+'**'],title,canOpen:address=>!!parse(address)
+          }), 'chat-extras: embedded tab')
+          function EmbeddedTab({useResource,useTabInfo,SessionProvider,renderSlot,t}) {
+            const {tab} = useTabInfo()
+            const resource = useResource(tab.contentId)
+            if (!resource.value) return resource.status === 'failed' ? t('failed') : null
+            return h('div',{'data-sidechat':'',style:{display:'flex',flexDirection:'column',height:'100%',minWidth:0,minHeight:0}},
+              h(SessionProvider,{session:resource.value},renderSlot(slot,{})))
+          }
+          function EmbeddedChat({renderFactorySlot}) {
+            return renderFactorySlot('conversation.content',{
+              phase:'active',variant:'embedded',hero:false,onWorkspaceSelected:async()=>{}
+            })
+          }
+          const tabSlot = 'sidebar.right.pane.tab'
+          ctx.effect(() => ctx.slots.inject(tabSlot, () => ctx.slots.register({
+            name:tabSlot,key:sideKind,locale:NS,children:{[slot]:{kind:'single',scope:'session'}}
+          },EmbeddedTab)), 'chat-extras: embedded tab body')
+          ctx.effect(() => ctx.slots.inject(slot, () => ctx.slots.register({name:slot},EmbeddedChat)), 'chat-extras: embedded conversation')
+        }
+        const sideReady = () => !!ctx.sidebarRightTabs.get(sideKind)
         async function checkSidechat() {
           if (sideReady()) return
+          if (localPane) throw new Error('Embedded conversation unavailable')
           let status
           try {
             const response = await fetch('/chat-extras/api/sidechat', {cache:'no-store'})
@@ -643,15 +708,16 @@ window.__ModuleLoader__.load({
               installed = previous = undefined
               fallback?.()
               fallback = undefined
-            } else if (current?.ui?.kind === 'action') {
+            } else if (!localPane && current?.ui?.kind === 'action') {
               if (current === installed) return
               fallback?.()
               fallback = undefined
               previous = current
               installed = {...current,...cmd}
               registry.set('side',installed)
-            } else if (!fallback && !registry?.has('newside')) {
-              fallback = ctx.commandUi.register({...cmd, name:'newside'})
+            } else if (!fallback) {
+              const name = localPane && !current ? 'side' : 'newside'
+              if (!registry?.has(name)) fallback = ctx.commandUi.register({...cmd, name})
             }
           }
           const unsubscribe = ctx.sidebarRightTabs.subscribe(sync)
@@ -681,12 +747,12 @@ window.__ModuleLoader__.load({
           const anchor = capture()
           show({id:crypto.randomUUID(),sessionId:targetId,sourceId,route,text,anchor,rect})
         }
-        function SelectionActions({sessionId, readText, dismiss, clearSelection, t}) {
+        function SelectionActions({sessionId, readText, dismiss, clearSelection, t, sourceRoot}) {
           const ref=React.useRef(null)
           const [side,setSide]=React.useState(()=>isSide(rootFor(sessionId)))
           React.useLayoutEffect(()=>{ setSide(isSide(ref.current?.closest('[data-conversation-content]') || rootFor(sessionId))) },[sessionId])
           function choose(route) {
-            const root = ref.current?.closest('[data-conversation-content]') || rootFor(sessionId)
+            const root = sourceRoot || ref.current?.closest('[data-conversation-content]') || rootFor(sessionId)
             const text = readText()
             if (text) beginNote(root,text,route,t)
             clearSelection();dismiss()
@@ -874,7 +940,7 @@ window.__ModuleLoader__.load({
           return h('span',{ref:host,className:'ce ce-sent','data-text-interaction-exclude':''},
             h(NoteGroups,{records,t,mode:'sent'}))
         }
-        ctx.effect(()=>ctx.uiConversation.userText.register(sentRule),'chat-extras: sent annotation syntax')
+        if (!plainDraft) ctx.effect(()=>ctx.uiConversation.userText.register(sentRule),'chat-extras: sent annotation syntax')
         ctx.effect(()=>ctx.slots.inject('conversation.user.text.node',()=>ctx.slots.register({
           name:'conversation.user.text.node',key:SENT_ID,locale:NS,priority:100,
         },SentNotes)),'chat-extras: sent annotation pill')
@@ -996,6 +1062,10 @@ window.__ModuleLoader__.load({
         // not to its displayed number (which can recur in another group).
         const openMessageEditors=new WeakMap()
         function editFromMark(note,button,mode,actions) {
+          if (!canEditHistory && mode === 'sent') {
+            inspectNote(note,button,true)
+            return
+          }
           endInspection()
           const found=noteRange(note,button,mode!=='draft')
           const host=button.closest('[data-conversation-content]')
@@ -1182,7 +1252,9 @@ window.__ModuleLoader__.load({
             return h(Tooltip,{key,label:comment,disabled:!comment||editing,side:'top',gap:12,delayMs:200,maxWidth:280},
               h('button',{type:'button',className:'ce ce-mark',style:{left:x,top:y,width},
                 'data-chat-extras-annotation-mark':note.n,'data-cross':cross||undefined,'data-mode':mode,'data-note-origin':side?'side':'main','data-route':note.route,
-                'aria-label':t('editNote')+' · '+label,'aria-haspopup':'dialog',onClick:e=>{e.stopPropagation();editFromMark(note,button,mode,actions)}},note.n))
+                'aria-label':t(!canEditHistory && mode==='sent'?'locate':'editNote')+' · '+label,
+                'aria-haspopup':!canEditHistory && mode==='sent'?undefined:'dialog',
+                onClick:e=>{e.stopPropagation();editFromMark(note,button,mode,actions)}},note.n))
           })))
         }
         let endInspection = () => {}
@@ -1266,7 +1338,7 @@ window.__ModuleLoader__.load({
                   : h('p',null,r.comment||'—'),
                 unavailable===r.id && h('small',{role:'status'},t('notFound'))),
               h('div',{className:'ce-tools'},
-                h('button',{type:'button','aria-label':t('editNote'),title:t('editNote'),disabled:locked,onClick:e=>update ? setEditing(editing===r.id?null:r.id) : edit(r,e)},icon('pencil',14)),
+                (canEditHistory || !readOnly) && h('button',{type:'button','aria-label':t('editNote'),title:t('editNote'),disabled:locked,onClick:e=>update ? setEditing(editing===r.id?null:r.id) : edit(r,e)},icon('pencil',14)),
                 !readOnly && h('button',{type:'button','aria-label':t('remove'),title:t('remove'),disabled:locked,onClick:()=>remove(r.id)},icon('trash-2',14)))))),
             !readOnly && h('footer',null,h('button',{type:'button',disabled:locked,onClick:()=>remove(null)},t('removeAll'))))))
         }
@@ -1699,11 +1771,77 @@ window.__ModuleLoader__.load({
               h('button',{type:'button',disabled:busy&&!intake.progress,onClick:busy?intake.abort:cancel},t('cancel')),
               h('button',{type:'button',className:'ce-primary',title:t('editHint'),'aria-description':t('editHint'),'aria-keyshortcuts':'Meta+Enter Control+Enter',disabled:busy||!canSend,onClick:send},t('resend'))))
         }
-        for(const [name,id,view] of [
+        function PlainSelection({t}) {
+          const [selection,setSelection] = React.useState(null)
+          React.useEffect(() => {
+            const clear = () => setSelection(null)
+            const dismiss = event => { if (!event.target.closest?.('.ce-selection')) clear() }
+            const select = event => {
+              if (event.target.closest?.('.ce-selection, .ce-comment, .ce-panel, button, [contenteditable]')) return
+              const browser = window.getSelection()
+              if (!browser?.rangeCount || browser.isCollapsed) return clear()
+              const range = browser.getRangeAt(0)
+              const block = browser.anchorNode.parentElement?.closest('[data-chat-group-part="response"],[data-chat-flow-kind="user"]')
+              const root = block?.closest('[data-conversation-session]')
+              const text = browser.toString().trim()
+              if (!root || !block.contains(browser.focusNode) || !text) return clear()
+              setSelection({root,text,rect:range.getBoundingClientRect()})
+            }
+            document.addEventListener('pointerdown',dismiss,true)
+            document.addEventListener('pointerup',select,true)
+            document.addEventListener('keydown',clear,true)
+            window.addEventListener('scroll',clear,true)
+            window.addEventListener('resize',clear)
+            return () => {
+              document.removeEventListener('pointerdown',dismiss,true)
+              document.removeEventListener('pointerup',select,true)
+              document.removeEventListener('keydown',clear,true)
+              window.removeEventListener('scroll',clear,true)
+              window.removeEventListener('resize',clear)
+            }
+          },[])
+          if (!selection?.root.isConnected) return null
+          const {root,rect,text} = selection
+          const style = {position:'fixed',zIndex:2147483009,top:rect.top>48 ? rect.top-40 : rect.bottom+6,
+            left:clamp((rect.left+rect.right)/2,125,window.innerWidth-125),transform:'translateX(-50%)'}
+          return bodyPortal(h('div',{style},h(SelectionActions,{
+            sessionId:root.dataset.conversationSession,sourceRoot:root,t,
+            readText:()=>text,dismiss:()=>setSelection(null),clearSelection:()=>window.getSelection()?.removeAllRanges()
+          })))
+        }
+        function LegacyEditAction({sessionId,t}) {
+          const anchor = React.useRef(null)
+          const [actions,setActions] = React.useState(null)
+          React.useLayoutEffect(() => {
+            const row = anchor.current.closest('[data-chat-flow-kind="user"]')
+            const prefix = '13:input-message'
+            const key = row?.dataset.chatNodeKey
+            const container = row?.querySelector('[data-clock="start"]')
+            if (key?.startsWith(prefix) && container) setActions({container,messageId:key.slice(prefix.length)})
+          }, [sessionId])
+          return h(React.Fragment,null,h('span',{hidden:true,ref:anchor}),
+            actions && createPortal(h(EditAction,{sessionId,t,messageId:actions.messageId}),actions.container))
+        }
+        if (legacy && !plainDraft) {
+          const name = 'conversation.chat.text-interaction'
+          ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({
+            name, key:'quote', priority:-10, locale:NS
+          },SelectionActions)), 'chat-extras: classic quote menu')
+        }
+        if (legacy && canEditHistory) {
+          const name = 'conversation.chat.user.before'
+          ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({
+            name, locale:NS, priority:100, select:owner => owner.source?.kind === 'user' ? true : null
+          },LegacyEditAction)), 'chat-extras: classic edit action')
+        }
+        const actions = legacy ? [] : [
           ['conversation.chat.selection-actions','chat-extras-selection',SelectionActions],
           ['conversation.chat.user-actions','chat-extras-edit',EditAction],
+        ]
+        for(const [name,id,view] of [
+          ...actions,
           ['shell.overlay','chat-extras-comment',AnnotationComposer],
-          ['conversation.input.overlay','chat-extras-notes',AnnotationList],
+          plainDraft ? ['shell.overlay','chat-extras-plain-selection',PlainSelection] : ['conversation.input.overlay','chat-extras-notes',AnnotationList],
           ['conversation.input.left','chat-extras-new-side',SideNewButton],
         ]) ctx.effect(()=>ctx.slots.inject(name,()=>ctx.slots.register({name,id,locale:NS,order:20},view)),id)
         ctx.effect(()=>{
@@ -1875,7 +2013,7 @@ body:has([data-selection-action-bar] .ce-selection) button.ce.ce-mark{visibility
           name: 'sidebar.right.pane.tab', key: 'chat-extras-sessions', locale: NS,
         }, SessionsTab)), 'chat-extras: sessions tab body')
 
-        ctx.effect(() => ctx.commandUi.register({
+        if (canEditHistory) ctx.effect(() => ctx.commandUi.register({
           name: 'pause',
           label: () => '暂停',
           description: () => '暂停正在进行的回合（步骤边界）',
@@ -1883,7 +2021,7 @@ body:has([data-selection-action-bar] .ce-selection) button.ce.ce-mark{visibility
           ui: { kind: 'action', run: session => { void fetch('/chat-extras/api/pause', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: session.sessionId }) }) } },
         }), 'chat-extras: /pause command')
 
-        ctx.effect(() => ctx.commandUi.register({
+        if (canEditHistory) ctx.effect(() => ctx.commandUi.register({
           name: 'resume',
           label: () => '继续',
           description: () => '继续被暂停的回合 / 会话',
@@ -1899,11 +2037,11 @@ body:has([data-selection-action-bar] .ce-selection) button.ce.ce-mark{visibility
           ui: { kind: 'action', run: session => { ctx.sidebarRight.openResourceIn(session.sessionId, SESSIONS_ADDRESS) } },
         }), 'chat-extras: /sessions command')
 
-        ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+        if (canEditHistory) ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'chat-extras-rewind-picker', locale: NS,
         }, RewindPicker)), 'chat-extras: rewind picker')
 
-        ctx.effect(() => ctx.commandUi.register({
+        if (canEditHistory) ctx.effect(() => ctx.commandUi.register({
           name: 'rewind',
           label: () => '撤回对话',
           description: () => '回退对话到某条消息之前',

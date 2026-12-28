@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { capabilities, targets } from '../scripts/build-legacy.mjs'
+import { assetName, tag } from '../scripts/release.mjs'
 
 const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
 const client = read('client.js')
@@ -35,7 +37,10 @@ const text = value => ({type:'text', text:value})
 
 test('Client registers the package ID, host and bundle files are present', () => {
   const manifest = JSON.parse(read('package.json'))
-  assert.equal(manifest.engines.dsh, '>=0.3.0-rc.4')
+  assert.equal(manifest.engines.dsh, targets.standard.dsh)
+  assert.equal(manifest.peerDependencies['@deepseek-ai/dsh'],targets.standard.dsh)
+  const flags = runInNewContext('('+client.match(/const capabilities = (\{[^\n]+\})/)[1]+')')
+  assert.deepEqual({...flags},capabilities(targets.standard))
   assert.ok(!manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-primitives'))
   let id
   runInNewContext(client, {window:{__ModuleLoader__:{load:spec=>{id=spec.id}}}})
@@ -48,16 +53,13 @@ test('Client registers the package ID, host and bundle files are present', () =>
 
 test('README version and ZIP downloads match the package prerelease tag', () => {
   const { name, version } = JSON.parse(read('package.json'))
-  const tag = version.split('-')[1]
   assert.match(tag, /^demo(?:\.\d+)?$/)
   const homepage = read('README.md')
   assert.ok(homepage.includes(`<code>${version}</code>`))
   assert.ok(homepage.includes(`<code>${tag}</code>`))
   const links = homepage.match(/https:\/\/[^\s")]+\.zip/g) ?? []
-  assert.ok(links.length > 0)
-  for (const link of links) {
-    assert.equal(link, `https://github.com/LeonChou-168/${name}/archive/refs/tags/${tag}.zip`)
-  }
+  const prefix = `https://github.com/LeonChou-168/${name}/releases/download/${tag}/`
+  assert.deepEqual(links.sort(),Object.keys(targets).map(id=>prefix+assetName(id,'zip')).sort())
 })
 
 test('The exported icon and all local documentation assets exist in the package', () => {

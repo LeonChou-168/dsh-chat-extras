@@ -4,7 +4,7 @@
 <h1 align="center">DSH Chat Extras</h1>
 <p align="center">在 DeepSeek Harness 里，选中原文加注释，去独立侧聊追问，把结论带回主聊。</p>
 <p align="center">
-  <a href="#安装">安装 demo.2</a>　·　<a href="docs/DETAIL.md">使用指南</a>　·　<a href="https://github.com/LeonChou-168/dsh-chat-extras/issues">反馈问题</a>
+  <a href="#安装">安装 demo.4</a>　·　<a href="docs/DETAIL.md">使用指南</a>　·　<a href="https://github.com/LeonChou-168/dsh-chat-extras/issues">反馈问题</a>
 </p>
 
 <picture>
@@ -35,7 +35,16 @@
 
 ## 安装
 
-需要 DSH `0.3.0-rc.4` 或更高版本。首次启用「对话增强」时，如果当前配置缺少官方「侧栏对话」，插件会通过 DSH 插件管理器联网安装并启用它。两个插件可以分别更新和卸载。
+按 DSH 完整版本号选择一个安装包。下表中的验证均使用隔离 Web 配置和模拟会话。
+
+| DSH 版本 | 下载 ZIP | 功能 |
+| --- | --- | --- |
+| `>=0.3.0-rc.4`，实测 `0.3.0-rc.4` | [标准版](https://github.com/LeonChou-168/dsh-chat-extras/releases/download/demo.4/dsh-chat-extras-demo.4-standard.zip) | 原位编辑、独立侧聊与双向注释 |
+| `0.2.3-alpha.3` | [兼容版](https://github.com/LeonChou-168/dsh-chat-extras/releases/download/demo.4/dsh-chat-extras-demo.4-dsh-0.2.3-alpha.3.zip) | 原位编辑、独立侧聊与双向注释 |
+| `0.2.2-rc.5` | [兼容版](https://github.com/LeonChou-168/dsh-chat-extras/releases/download/demo.4/dsh-chat-extras-demo.4-dsh-0.2.2-rc.5.zip) | 独立侧聊、注释分组与定位，已发消息只读 |
+| `0.2.0-rc.1` | [兼容版](https://github.com/LeonChou-168/dsh-chat-extras/releases/download/demo.4/dsh-chat-extras-demo.4-dsh-0.2.0-rc.1.zip) | 独立侧聊、Markdown 选文与评论，已发消息只读 |
+
+标准版和 `0.2.3-alpha.3` 版首次启用时会通过 DSH 插件管理器联网补装缺少的官方「侧栏对话」。两个插件可以分别更新和卸载。其余两版直接使用宿主右侧栏，详见[旧版实验包](docs/DETAIL.md#旧版实验包)。
 
 解压安装包，在 DSH 插件管理中选择「本地安装」，选中包含 `package.json` 和 `cordis.patch.yml` 的目录并启用。若 DSH 提示重启，请完全退出后重开。已安装同名版本时，请先备份并切换来源。
 
@@ -68,6 +77,6 @@ dsh plugin --profile web add ./dsh-chat-extras
 
 客户端入口是 <code>client.js</code>，宿主端入口是 <code>index.js</code>。使用 Node.js 22 或更高版本，在仓库根目录运行 <code>npm test</code>。测试无需安装依赖、启动 DSH 或调用模型。
 
-包版本为 <code>0.3.17-demo.2</code>。发布 <code>demo.2</code> 标签后可[下载对应源码](https://github.com/LeonChou-168/dsh-chat-extras/archive/refs/tags/demo.2.zip)。已在 DSH CLI `0.3.0-rc.4` 的隔离 Web 配置中使用模拟会话验证。界面中的部分操作图标来自 Lucide，见<a href="docs/LUCIDE-LICENSE.txt">许可说明</a>。
+包版本为 <code>0.3.17-demo.4</code>，标签为 <code>demo.4</code>。运行 <code>npm run build:release</code> 生成 ZIP、TGZ、兼容清单和校验文件。详见[多版本发行](docs/RELEASE.md)。部分操作图标来自 Lucide，见<a href="docs/LUCIDE-LICENSE.txt">许可说明</a>。
 
 </details>

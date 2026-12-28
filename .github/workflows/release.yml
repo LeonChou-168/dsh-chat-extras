@@ -1,0 +1,58 @@
+name: Verify and package DSH Chat Extras
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ['demo.*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm test
+      - run: npm run build:release
+      - name: Verify all archives
+        run: |
+          cd dist/demo.*/assets
+          sha256sum --check SHA256SUMS
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm run build:release -- "$GITHUB_REF_NAME"
+      - name: Verify and stage preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "dist/$GITHUB_REF_NAME/assets"
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --draft --prerelease --latest=false --notes-file ../release.md \
+            --title "DSH Chat Extras · $GITHUB_REF_NAME" ./*.zip ./*.tgz compatibility.json SHA256SUMS

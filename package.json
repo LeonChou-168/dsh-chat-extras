@@ -1,8 +1,10 @@
 {
   "name": "dsh-chat-extras",
-  "version": "0.3.17-demo.2",
+  "version": "0.3.17-demo.4",
   "description": "原位编辑、双向划选注释和独立侧聊。首次启用时自动补装缺少的官方「侧栏对话」。",
   "engines": { "dsh": ">=0.3.0-rc.4" },
+  "peerDependencies": { "@deepseek-ai/dsh": ">=0.3.0-rc.4" },
+  "peerDependenciesMeta": { "@deepseek-ai/dsh": { "optional": true } },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/LeonChou-168/dsh-chat-extras.git"
@@ -10,6 +12,8 @@
   "homepage": "https://github.com/LeonChou-168/dsh-chat-extras#readme",
   "bugs": { "url": "https://github.com/LeonChou-168/dsh-chat-extras/issues" },
   "scripts": {
+    "build:legacy": "node scripts/build-legacy.mjs",
+    "build:release": "node scripts/release.mjs",
     "test": "node --check client.js && node --check index.js && node --check sidechat.js && node --test tests/*.test.mjs"
   },
   "private": true,
@@ -20,7 +24,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "sidechat.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "screenshots.json", "assets/*.png", "tests/*.test.mjs"],
+  "files": ["index.js", "sidechat.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "screenshots.json", "assets/*.png", "tests/*.test.mjs", "compatibility.json", "scripts/*.mjs"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
