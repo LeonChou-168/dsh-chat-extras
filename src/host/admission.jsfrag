@@ -1,0 +1,94 @@
+  // V4 validates developer/message against a live turn AND step on reopen.
+  // Bind the cut to the exact prompt admitted by the driver. Never append it
+  // during idle maintenance or re-enter append from a session/event observer.
+  const pending=new WeakMap()
+  function settle(session,edit,result) {
+    pending.delete(session)
+    edit.finish(result)
+  }
+  ctx.effect(()=>ctx.on('session/event',(session,event)=>{
+    const edit=pending.get(session)
+    if(!edit) return
+    if(event.type==='user/message' && event.data.id===edit.id && edit.committed) {
+      settle(session,edit,{ok:true,sessionId:session.id,messageId:edit.id,from:edit.from,through:edit.through})
+    } else if(event.type==='turn/end') settle(session,edit,{ok:false,error:'not-admitted'})
+  }),'chat-extras: edited prompt receipt')
+  // On this DSH version the request waterfall is the first non-reentrant
+  // hook inside step/start, before the model reads the new surface.
+  ctx.effect(()=>ctx.on('agent/request',async ({agent,turn,step,signal},next)=>{
+    const config=await next()
+    const session=agent.session, edit=pending.get(session)
+    if(!edit || edit.committed || edit.turn!==turn || edit.step!==step) return config
+    signal.throwIfAborted()
+    const {cut,from,through}=edit, nodes=session.surface.nodes.map(Number)
+    const start=nodes.indexOf(cut[0])
+    if(start<0 || nodes.length-start!==cut.length || cut.some((seq,i)=>seq!==nodes[start+i])) {
+      settle(session,edit,{ok:false,error:'stale'})
+      throw new Error('Edited message is no longer on the current surface')
+    }
+    // Admit the claimed prompt together with the replacement. DSH validates
+    // the entire batch before publishing either member. Retries use the
+    // already committed surface, never a second copy of the prompt.
+    edit.committed=true
+    try {
+      session.append([
+        ['developer/message',{
+          turn,step,message:{id:randomUUID(),role:'developer',content:[],source:{kind:'chat-extras-edit',from,through,nextId:edit.id,baseId:edit.baseId,operationId:edit.op.id,requestHash:edit.op.hash}},
+        },{surfaceOp:{op:'replace',startSeq:cut[0],endSeq:cut.at(-1)},sourceEventSeqs:cut}],
+        ['user/message',edit.prompt,{surfaceOp:'append'}],
+      ])
+    } catch(err) {
+      settle(session,edit,{ok:false,error:'not-admitted'})
+      throw err
+    }
+    return config
+  }),'chat-extras: apply edit inside admitted step')
+
+  // A launch can fail before turn/start (e.g. model selection). Do not
+  // leave the request pending forever or prevent subsequent safe edits.
+  ctx.effect(()=>ctx.on('agent/status',({agent,status})=>{
+    if(status!=='idle' || !agent?.session) return
+    const edit=pending.get(agent.session)
+    if(edit) settle(agent.session,edit,{ok:false,error:'not-admitted'})
+  }),'chat-extras: release unadmitted edit')
+
+  // Pause at the step boundary: the pre-step waterfall only resolves on /resume
+  // (or when the user sends a new message while paused — "continue").
+  ctx.effect(() => ctx.on('agent/pre-step', async (payload, next) => {
+    const session = payload?.agent?.session
+    const sessionId = session?.id
+    if (sessionId !== undefined && paused.has(sessionId)) {
+      const hasUserInput = (payload.messages || []).some(m => m && m.role === 'user' && m.source?.kind === 'user')
+      if (hasUserInput) {
+        resumeSession(sessionId)
+      } else {
+        await new Promise(resolve => {
+          let waiters = pauseWaiters.get(sessionId)
+          if (waiters === undefined) { waiters = new Set(); pauseWaiters.set(sessionId, waiters) }
+          waiters.add(resolve)
+          if (payload.signal !== undefined) payload.signal.addEventListener('abort', resolve, { once: true })
+        })
+      }
+    }
+    const decision=await next()
+    const edit=pending.get(session)
+    if(edit && decision.kind==='enter' && decision.messages.some(m=>m.id===edit.id)) {
+      const prompt=decision.messages.find(m=>m.id===edit.id)
+      if(prompt.source?.kind!=='user' || decision.messages.some(m=>m!==prompt && m.source.kind==='user'))
+        return {kind:'reject'}
+      edit.turn=payload.turn;edit.step=payload.step;edit.prompt=prompt
+      // Keep the driver responsible for context refresh. A runtime-context
+      // slot is resolved by DSH itself and never emitted as an empty user turn.
+      const messages=decision.messages.filter(m=>m!==prompt)
+      if(!messages.length) messages.push({id:randomUUID(),role:'user',content:[],source:{kind:'runtime-context'}})
+      return {...decision,messages}
+    }
+    return decision
+  }), 'chat-extras: pause gate')
+
+  // Before a file-mutating tool runs, snapshot the files it will touch.
+  ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
+    try { capturePreimages(exec) } catch { /* snapshot is best effort; never block the tool */ }
+    return next()
+  }), 'chat-extras: pre-image capture')
+}

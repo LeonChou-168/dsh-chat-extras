@@ -1,0 +1,88 @@
+        function NotePanel({records, flags,toggle,reselect,trigger, close, edit, remove, t, locked, panelId, actions, readOnly=false, update}) {
+          const [editing,setEditing]=React.useState(null)
+          const [unavailable,setUnavailable]=React.useState(null)
+          const [menu,setMenu]=React.useState(false)
+          const [onlyOpen,setOnlyOpen]=React.useState(false)
+          const remaining=records.filter(r=>!flags[r.reviewKey])
+          const visible=onlyOpen?remaining:records
+          function carry() {
+            const id=trigger.current.closest('[data-conversation-content]').dataset.conversationSession
+            const input=inputFor(id),draft=input?.draftSnapshot
+            if(!draft || draft.command || !input.canInsertReferences() || input.state.getSnapshot().phase!=='plain') {
+              input?.notify('error',t('busy'));return
+            }
+            const quotes=[...(draft.quotes||[])],anchors=[]
+            let text=draft.text
+            for(const r of remaining) {
+              const uid=crypto.randomUUID(),raw=noteText(r.text,r.comment,r.route),encoded=format(raw)
+              const anchor=r.anchor||anchorOf(r.id)
+              const origin=r.sourceId||anchor?.sourceId||(r.route==='back'?sideTarget(mainId())?.id:r.route==='forward'?mainId():id)
+              if(!origin) {input.notify('error',t('notFound'));return}
+              if(anchor)anchors.push([uid,{...anchor,sourceId:origin}])
+              quotes.push({offset:text.length,length:encoded.length,text:raw,
+                summary:{body:r.text,label:r.comment,title:t('selected'),detail:'注释 · '+uid+' · '+r.route+' · '+origin}})
+              text+=encoded+' '
+            }
+            input.setDraft({...draft,text,quotes})
+            for(const [uid,anchor] of anchors)remember(uid,anchor,id)
+            close();input.focus()
+            announce({label:t('added')})
+          }
+          async function reveal(r) {
+            const button=trigger.current
+            if(await navigate(r,button,readOnly||!!update,readOnly?{records,actions}:null,t)) close()
+            else setUnavailable(r.id)
+          }
+          const panel = React.useRef(null)
+          React.useLayoutEffect(() => {
+            const button = trigger.current, el = panel.current
+            const root = button.closest('[data-conversation-content]')
+            const place = () => {
+              if (!button.isConnected || !button.getClientRects().length) { close(); return }
+              const rect = button.getBoundingClientRect(), area = bounds(root)
+              const above = rect.top - 13, below = innerHeight - rect.bottom - 13
+              el.style.width = Math.min(385, Math.max(1,area.right-area.left-16)) + 'px'
+              const desired = Math.min(321, el.firstElementChild.scrollHeight + 10)
+              const down = below >= desired || below >= above || (readOnly && below>=130)
+              el.style.maxHeight = Math.max(42,Math.min(321, down ? below : above)) + 'px'
+              const left = readOnly && rect.left+rect.right > area.left+area.right ? rect.right-el.offsetWidth : rect.left
+              el.style.left = clamp(left, area.left+8, area.right-el.offsetWidth-8) + 'px'
+              el.style.top = clamp(down ? rect.bottom+5 : rect.top-el.offsetHeight-5, 8, innerHeight-el.offsetHeight-8) + 'px'
+            }
+            const stop = watchLayout(root,place)
+            const dismiss = outside(panel,close,trigger)
+            const resize = new ResizeObserver(place)
+            resize.observe(el); resize.observe(button)
+            return () => { stop(); dismiss(); resize.disconnect() }
+          },[close,trigger])
+          return bodyPortal(h('section',{
+            ref:panel, id:panelId, className:'ce ce-panel',role:'dialog','aria-label':groupLabel(sideOrigin(records[0]),records.length,t),
+            'data-chat-extras-annotation-list':'','data-note-origin':sideOrigin(records[0])?'side':'main','data-sent':readOnly||undefined,onKeyDown:e=>e.stopPropagation(),onClick:e=>e.stopPropagation(),
+          }, h('div',{className:'ce-scroll',tabIndex:0,role:'region','aria-label':t('manage')},
+            !visible.length && h('div',{className:'ce-empty'},t('allDone')),
+            h('ol',null,visible.map(r=>h('li',{className:'ce-row',key:r.id,'data-done':flags[r.reviewKey]||undefined},
+              h('span',{className:'ce-number','aria-hidden':true},r.n),
+              h('div',{className:'ce-entry'},
+                h(Preview,{value:r.text,lines:3,t,full:editing===r.id,className:'ce-details',label:t('locate'),onClick:()=>reveal(r)}),
+                editing===r.id ? h('textarea',{className:'ce-local-comment',autoFocus:true,rows:1,'aria-label':t('editNote'),value:r.comment,
+                  placeholder:t('commentPlaceholder'),onChange:e=>update(r.id,e.target.value),
+                  onBlur:e=>{if(!e.relatedTarget?.closest('.ce-change-selection'))setEditing(null)},
+                  onKeyDown:e=>{e.stopPropagation();if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing && e.keyCode!==229){e.preventDefault();setEditing(null)}}})
+                  : h(Preview,{value:r.comment||t('commentPlaceholder'),lines:4,t,disabled:locked,
+                    label:t('editNote'),className:r.comment?'ce-note-text':'ce-note-text ce-empty-note',
+                    onClick:e=>update?setEditing(r.id):edit(r,e)}),
+                unavailable===r.id && h('small',{role:'status'},t('notFound'))),
+              h('div',{className:'ce-tools'},
+                readOnly && h('label',{className:'ce-status',title:t(flags[r.reviewKey]?'reopen':'resolve')},
+                  h('input',{type:'checkbox','aria-label':t(flags[r.reviewKey]?'reopen':'resolve')+' · '+r.n,
+                    disabled:!r.reviewKey,checked:!!flags[r.reviewKey],onChange:()=>toggle(r)})),
+                editing===r.id && h('button',{type:'button',className:'ce-change-selection',disabled:locked,
+                  onMouseDown:e=>e.preventDefault(),onClick:()=>reselect(r)},t('reselect')),
+                !readOnly && h('button',{type:'button',className:'ce-delete','aria-label':t('remove'),title:t('remove'),disabled:locked,onClick:()=>remove(r.id)},icon('trash-2',14)))))),
+            readOnly ? h('div',{className:'ce-review-controls'},
+              (menu||onlyOpen) && h('button',{type:'button',className:'ce-filter','aria-pressed':onlyOpen,
+                onClick:()=>{setOnlyOpen(!onlyOpen);setMenu(false)}},onlyOpen?t('showAll'):t('remaining')+' · '+remaining.length),
+              menu && h('button',{type:'button',className:'ce-carry',disabled:!remaining.length,onClick:carry},t('continueNotes')),
+              h('button',{type:'button','aria-expanded':menu,'aria-label':t('more'),onClick:()=>setMenu(!menu)},icon('ellipsis',16)))
+              : h('footer',null,h('button',{type:'button',disabled:locked,onClick:()=>remove(null)},t('clearGroup'))))))
+        }

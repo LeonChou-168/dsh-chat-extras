@@ -1,0 +1,50 @@
+        // Keep original boundaries, whitespace and source indexes. Never flatten
+        // mixed messages into the text shown in the textarea.
+        function editFields(target) {
+          const texts=target.parts.filter(p=>p.type==='text').map(p=>p.text)
+          if(!texts.length) texts.push('')
+          const fields=[], annotated=[]
+          texts.forEach((text,block)=>{
+            let cursor=0, gap=''
+            function add(kind,raw,value,record) {
+              const part={block,key:fields.length,kind,raw,value,initial:value,gap,record,first:fields.at(-1)?.block!==block}
+              fields.push(part);gap=''
+              if(record) annotated.push(part)
+            }
+            function plain(raw,final) {
+              if(!raw.trim() && (cursor || !final)) {gap+=raw;return}
+              const leading=cursor ? raw.match(/^(?:\r?\n)*/)[0] : ''
+              const rest=raw.slice(leading.length)
+              const trailing=final?'':rest.match(/(?:\r?\n)*$/)[0]
+              const body=rest.slice(0,rest.length-trailing.length)
+              gap+=leading
+              add('text',body,body)
+              gap=trailing
+            }
+            const noteAt=new Map(parseNotes(text).map(span=>[span.start,span.record]))
+            for(const m of quoteRuns(text)) {
+              plain(text.slice(cursor,m.index),false)
+              const record=noteAt.get(m.index)
+              if(record) add('note',m[0],record.comment,record)
+              else add('quote',m[0],m[0].replace(/^ {0,3}>[ \t]?/gm,'').replace(/\r\n/g,'\n'))
+              cursor=m.index+m[0].length
+            }
+            plain(text.slice(cursor),true)
+            if(gap) fields.at(-1).suffix=gap
+          })
+          if(fields.at(-1)?.kind!=='text') fields.push({block:texts.length-1,key:fields.length,kind:'text',gap:'\n\n',raw:'',initial:'',value:''})
+          const located=sentRecords(target.button,annotated.map((f,i)=>({...f.record,id:'sent-'+(i+1)})),target.baseId)
+          annotated.forEach((f,i)=>{f.record=located[i]})
+          return fields
+        }
+        function editTexts(fields) {
+          const texts=Array(fields.at(-1).block+1).fill('')
+          for(const f of fields) {
+            if(f.removed || (!f.value && f.kind!=='note' && !f.raw)) continue
+            const raw=!f.reselected && f.value===f.initial ? f.raw : f.kind==='note' ? format(noteText(f.record.text,f.value,f.record.route))
+              : f.kind==='quote' && f.value ? format(f.value) : f.value
+            if(!raw) continue
+            texts[f.block]+=(texts[f.block]||f.first?f.gap:'')+raw+(f.suffix||'')
+          }
+          return texts
+        }

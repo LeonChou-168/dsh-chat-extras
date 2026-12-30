@@ -1,0 +1,82 @@
+`
+          document.head.append(css)
+          return ()=>css.remove()
+        },'chat-extras: selection and annotation styles')
+
+        // ── 5 会话浏览器 ──────────────────────────────────────────────────
+        const SESSIONS_ADDRESS = 'dsh-resource://chat-extras/sessions'
+        const pinnedSessions = new Set()
+
+        function SessionsTab(props) {
+          const list = React.useSyncExternalStore(
+            callback => ctx.sessions.list.subscribe(callback),
+            () => ctx.sessions.list.getSnapshot(),
+          )
+          const [, bump] = React.useReducer(x => x + 1, 0)
+          const rows = (list.ids || []).map(id => list.byId[id]).filter(Boolean)
+          rows.sort((a, b) => (pinnedSessions.has(b.id) ? 1 : 0) - (pinnedSessions.has(a.id) ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
+          const rowStyle = { display: 'flex', gap: '8px', alignItems: 'center', padding: '6px 8px', borderRadius: '8px', width: '100%', border: 'none', background: 'transparent', color: 'inherit', textAlign: 'left', cursor: 'pointer', fontFamily: 'var(--dsw-font-family)', fontSize: 'var(--dsw-font-xs-13)' }
+          return h('div', { 'data-chat-extras-sessions': '', style: { padding: '8px', overflow: 'auto', height: '100%' } }, [
+            h('div', { key: 't', style: { fontWeight: 600, padding: '4px 8px' } }, props.t('sessionsTitle')),
+            rows.length === 0 ? h('div', { key: 'e', style: { opacity: 0.6, padding: '4px 8px' } }, props.t('sessionsEmpty')) : null,
+            ...rows.map(row => h('div', { key: row.id, style: { display: 'flex', alignItems: 'center' } }, [
+              h('button', { key: 'open', type: 'button', style: rowStyle, onClick: () => { ctx.uiWorkspace.openSession(row.id) } }, [
+                h('span', { key: 'i', style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.displayTitle || row.title || row.id),
+                row.origin === 'side' ? h('span', { key: 'o', style: { opacity: 0.5, fontSize: '11px' } }, 'side') : null,
+              ]),
+              h('button', { key: 'pin', type: 'button', title: pinnedSessions.has(row.id) ? 'Unpin' : 'Pin', onClick: () => { pinnedSessions.has(row.id) ? pinnedSessions.delete(row.id) : pinnedSessions.add(row.id); bump() }, style: { border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', opacity: 0.6 } }, pinnedSessions.has(row.id) ? '★' : '☆'),
+            ])),
+          ])
+        }
+
+        ctx.effect(() => ctx.sidebarRightTabs.register({
+          id: 'chat-extras-sessions',
+          kind: 'chat-extras-sessions',
+          patterns: [`${SESSIONS_ADDRESS}**`],
+          canOpen: address => address.startsWith(SESSIONS_ADDRESS),
+          title: () => '会话',
+        }), 'chat-extras: sessions tab type')
+
+        ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab', key: 'chat-extras-sessions', locale: NS,
+        }, SessionsTab)), 'chat-extras: sessions tab body')
+
+        ctx.effect(() => ctx.commandUi.register({
+          name: 'pause',
+          label: () => '暂停',
+          description: () => '暂停正在进行的回合（步骤边界）',
+          available: () => true,
+          ui: { kind: 'action', run: session => { void fetch('/chat-extras/api/pause', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: session.sessionId }) }) } },
+        }), 'chat-extras: /pause command')
+
+        ctx.effect(() => ctx.commandUi.register({
+          name: 'resume',
+          label: () => '继续',
+          description: () => '继续被暂停的回合 / 会话',
+          available: () => true,
+          ui: { kind: 'action', run: session => { void fetch('/chat-extras/api/resume', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: session.sessionId }) }) } },
+        }), 'chat-extras: /resume command')
+
+        ctx.effect(() => ctx.commandUi.register({
+          name: 'sessions',
+          label: () => '会话浏览器',
+          description: () => '在侧边栏浏览并打开任意会话',
+          available: () => true,
+          ui: { kind: 'action', run: session => { ctx.sidebarRight.openResourceIn(session.sessionId, SESSIONS_ADDRESS) } },
+        }), 'chat-extras: /sessions command')
+
+        ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'chat-extras-rewind-picker', locale: NS,
+        }, RewindPicker)), 'chat-extras: rewind picker')
+
+        ctx.effect(() => ctx.commandUi.register({
+          name: 'rewind',
+          label: () => '撤回对话',
+          description: () => '回退对话到某条消息之前',
+          available: () => true,
+          ui: { kind: 'action', run: session => { void openRewind(session.sessionId) } },
+        }), 'chat-extras: /rewind command')
+      },
+    }
+  },
+})

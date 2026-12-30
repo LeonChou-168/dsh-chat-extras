@@ -1,0 +1,110 @@
+        // A surface replacement changes model input but DSH deliberately keeps
+        // all events in its audit log. Filter only superseded chat turns, in this
+        // exact session, including history loaded after scrolling or reconnect.
+        function useEditedTurns(sessionId, card) {
+          React.useLayoutEffect(()=>{
+            const root=card?.closest('[data-conversation-content]')
+            const feed=ctx.sessions.binding(sessionId)?.eventSource
+            if(!root || !feed) return
+            const cuts=new Map(), hidden=new Set()
+            let observer
+            const apply=()=>{
+              const ranges = [...cuts.values()]
+              for (const row of root.querySelectorAll('[data-chat-turn],[data-chat-node-key]')) {
+                const turn=Number(row.dataset.chatTurn)
+                const hide=cuts.has(row.dataset.chatNodeKey) || ranges.some(c=>turn>=c.from && turn<=c.through)
+                if(hide) {row.setAttribute('data-ce-replaced','');hidden.add(row)}
+                else if(hidden.delete(row)) row.removeAttribute('data-ce-replaced')
+              }
+              for(const row of hidden) if(!row.isConnected) hidden.delete(row)
+            }
+            function refresh(full=false) {
+              const snapshot=feed.getSnapshot(), change=snapshot.change
+              if(!full && change.kind==='settle-assistant') return
+              const entries=full || change.kind==='replace' ? snapshot.entries : change.entries
+              let changed=false
+              for (const entry of entries || []) {
+                const event=entry.event
+                if(event?.type!=='developer/message' || event.surfaceOp?.op!=='replace') continue
+                const {id,source}=event.data.message
+                if(source.kind!=='chat-extras-edit' || !Number.isSafeInteger(source.from) || !Number.isSafeInteger(source.through)) continue
+                if(source.nextId) {
+                  const key=sessionId+':'
+                  for(const [draft,buffer] of editDrafts) {
+                    if(draft.startsWith(key) && buffer.turn>=source.from && buffer.turn<=source.through) editDrafts.delete(draft)
+                  }
+                }
+                cuts.set('17:developer-message'+id,source);changed=true
+              }
+              if (!changed) return
+              if(!observer) {
+                observer=new MutationObserver(changes=>{
+                  if(changes.some(m=>m.type==='attributes' || [...m.addedNodes].some(n=>n.nodeType===1 &&
+                    (n.matches('[data-chat-turn],[data-chat-node-key]') || n.querySelector('[data-chat-turn],[data-chat-node-key]'))))) apply()
+                })
+                observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['data-chat-turn','data-chat-node-key']})
+              }
+              apply()
+            }
+            const stop=feed.subscribe(()=>refresh())
+            refresh(true)
+            return ()=>{stop();observer?.disconnect();for(const el of hidden)el.removeAttribute('data-ce-replaced')}
+          },[sessionId,card])
+        }
+        function SideNewButton({sessionId,t}) {
+          const ref=React.useRef(null)
+          const [side,setSide]=React.useState(false)
+          React.useLayoutEffect(()=>{setSide(isSide(ref.current?.closest('[data-conversation-content]')))},[sessionId])
+          return h(React.Fragment,null,h('span',{hidden:true,ref}),side && h(Tooltip,{label:t('newSide'),side:'top'},
+            h('button',{type:'button',className:'ce ce-new-side','aria-label':t('newSide'),onClick:()=>newSide(sessionId)},
+              h(IconNewChatOutlineRegular,{size:16}))))
+        }
+        function AnnotationList({sessionId,t}) {
+          const input=inputFor(sessionId)
+          return input ? h(DraftNotes,{key:sessionId,input,sessionId,t}) : null
+        }
+        function DraftNotes({input,sessionId,t}) {
+          const host=React.useRef(null)
+          const state=React.useSyncExternalStore(fn=>input.state.subscribe(fn),()=>input.state.getSnapshot())
+          const [card,setCard]=React.useState(null)
+          const embedded=isSide(card?.closest('[data-conversation-content]'))
+          const draft=React.useMemo(()=>noteDraft(input,sessionId,embedded),[input,sessionId,embedded,state.draftRev])
+          const records=React.useMemo(()=>notes(draft),[draft])
+          useReadingPosition(sessionId,card,embedded)
+          React.useEffect(()=>{if(records.length) hydrate(records.map(r=>'dsh.note.'+r.id),sessionId).then(()=>refreshMarks())},[records])
+          useEditedTurns(sessionId,card)
+          useSentLocations(sessionId,input)
+          React.useEffect(()=>{reconcileSession(sessionId)},[sessionId])
+          React.useLayoutEffect(()=>{setCard(host.current.closest('[data-composer-card]'))},[])
+          React.useLayoutEffect(()=>{
+            if(!card || !records.length) return
+            // Only hide our own inline decorators. Ordinary quotes remain native.
+            const editor=card.querySelector('[data-composer-input]')
+            if(!editor) return
+            const sync=()=>{
+              const nodes=editor.querySelectorAll('[data-composer-quote]')
+              nodes.forEach((el,i)=>el.toggleAttribute('data-ce-note',nodes.length===draft.quotes.length && !!markId(draft.quotes[i])))
+            }
+            const observer=new MutationObserver(sync);observer.observe(editor,{childList:true,subtree:true});sync()
+            return ()=>{observer.disconnect();editor.querySelectorAll('[data-ce-note]').forEach(el=>el.removeAttribute('data-ce-note'))}
+          },[card,draft,records])
+          React.useEffect(()=>()=>{ if(pending?.sessionId===sessionId) show(null) },[sessionId])
+          function edit(note,e,reselect) {
+            const rect=e.currentTarget.getBoundingClientRect()
+            show({...note,sessionId,rect,editing:true,reselect:value=>reselect(note,value),anchor:anchorOf(note.id)})
+          }
+          function remove(id) {
+            const old=input.draftSnapshot
+            if(!changeNotes(input,id,undefined,sessionId)) {input.notify('error',t('busy'));return}
+            for(const r of records)if(id instanceof Set?id.has(r.id):id===r.id)retireDraft(sessionId,r.id)
+            const rev=input.state.getSnapshot().draftRev
+            announce({label:t('deleted'),action:t('undo'),run:()=>{
+              if(inputFor(sessionId)!==input || input.state.getSnapshot().phase!=='plain' || input.state.getSnapshot().draftRev!==rev)
+                return inputFor(sessionId)?.notify('error',t('changed'))
+              input.setDraft(old)
+            }})
+          }
+          return h(React.Fragment,null,h('span',{hidden:true,ref:host}),card && records.length>0 && createPortal(
+            h('div',{className:'ce ce-strip',onMouseDown:e=>e.stopPropagation(),onPointerDown:e=>e.stopPropagation()},
+              h(NoteGroups,{records,t,mode:'draft',locked:state.phase!=='plain',edit,remove})),card))
+        }

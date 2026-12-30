@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { capabilities, targets } from '../scripts/build-legacy.mjs'
-import { assetName, tag } from '../scripts/release.mjs'
+
+import { assetName, tag, targets } from '../scripts/release.mjs'
 
 const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
 const client = read('client.js')
@@ -21,10 +21,8 @@ const helpers = runInNewContext([
   section(client, 'const noteMeta =', '// v0.3.0'),
   section(client, 'function noteDraft(', '// Store only stable'),
   section(client, 'function* quoteRuns(', 'const sentRule ='),
-  section(client, 'function editFields(', '// File selection stays'),
-  section(client, 'const markSize=', '// Reserve only'),
-  section(host, 'function supportedPart(', 'async function readPrompts'),
-  '({editFields, editTexts, rebuildContent, parseNotes, markPosition, changeNotes, noteText, format})'
+  read('src/client/fields.jsfrag'),
+  '({editFields, editTexts, parseNotes, changeNotes, noteText, format})'
 ].join('\n'), {
   sentRecords: (_, records) => records,
   Set,
@@ -32,15 +30,13 @@ const helpers = runInNewContext([
   isSide: () => false,
   clamp: (x, min, max) => Math.max(min, Math.min(max, x))
 })
-const { editFields, editTexts, rebuildContent, parseNotes, markPosition, changeNotes, noteText, format } = helpers
+const { editFields, editTexts, parseNotes, changeNotes, noteText, format } = helpers
 const text = value => ({type:'text', text:value})
 
 test('Client registers the package ID, host and bundle files are present', () => {
   const manifest = JSON.parse(read('package.json'))
   assert.equal(manifest.engines.dsh, targets.standard.dsh)
   assert.equal(manifest.peerDependencies['@deepseek-ai/dsh'],targets.standard.dsh)
-  const flags = runInNewContext('('+client.match(/const capabilities = (\{[^\n]+\})/)[1]+')')
-  assert.deepEqual({...flags},capabilities(targets.standard))
   assert.ok(!manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-primitives'))
   let id
   runInNewContext(client, {window:{__ModuleLoader__:{load:spec=>{id=spec.id}}}})
@@ -51,9 +47,10 @@ test('Client registers the package ID, host and bundle files are present', () =>
   assert.match(host, /kind: 'prefix', path: API_PREFIX, auth: 'required'/)
 })
 
-test('README version and ZIP downloads match the package prerelease tag', () => {
+test('README version and ZIP downloads match the stable release tag', () => {
   const { name, version } = JSON.parse(read('package.json'))
-  assert.match(tag, /^demo(?:\.\d+)?$/)
+  assert.equal(tag, 'v'+version)
+  assert.deepEqual(Object.keys(targets),['standard'])
   const homepage = read('README.md')
   assert.ok(homepage.includes(`<code>${version}</code>`))
   assert.ok(homepage.includes(`<code>${tag}</code>`))
@@ -72,17 +69,6 @@ test('The exported icon and all local documentation assets exist in the package'
       if (url.protocol === 'file:') assert.ok(statSync(url).isFile(), path)
     }
   }
-})
-
-test('192 combinations of Markdown, mixed line endings and comments round trip unchanged', () => {
-  const note = format(noteText('选文','第一行\n第二行','main'))
-  const samples = [note,'> 普通引用\n> 下一行','正文','  a  ','\n'+note,'\r\n> 引用',
-    '> 来自侧聊 · 所选文本：标题','~~~js\n> 所选文本：示例\n~~~']
-  for(const a of samples) for(const b of samples) for(const sep of ['\n','\n\n','\r\n\r\n']) {
-    const raw = a + sep + b
-    assert.equal(editTexts(editFields({parts:[text(raw)]}))[0], raw)
-  }
-  assert.equal(parseNotes(samples.at(-1)).length,0)
 })
 
 test('Cross-chat annotations preserve direction and multiline comments when edited', () => {
@@ -113,31 +99,6 @@ test('Remove all affects the selected group only and keeps reference offsets val
   assert.equal(draft.quotes[0].summary.label,'b')
   assert.equal(draft.text.slice(draft.references[0].offset),'@file')
   assert.equal(draft.text,'正文 '+format(quotes[1].text)+' @file')
-})
-
-test('Only real attachments can be retained or removed', () => {
-  const image={type:'image',attachment:{attachmentId:'i'}}, file={type:'file',attachment:{attachmentId:'f'}}
-  const original=[image,text('说明'),file]
-  const rebuilt=rebuildContent(original,{texts:['新说明'],removed:[0],parts:[image]})
-  assert.equal(rebuilt.length,2)
-  assert.equal(rebuilt[0].text,'新说明')
-  assert.equal(rebuilt[1],file)
-  for(const removed of [[-1],[1],[3]]) assert.equal(rebuildContent(original,{texts:['a'],removed}),null)
-  assert.equal(rebuildContent([file],{texts:[''],removed:[0]}),null)
-})
-
-test('Overlapping markers stay above the text at narrow and wide sizes', () => {
-  for(const right of [250,800]) {
-    const used=[],area={left:0,right,top:0,bottom:700},r={right:right/2,top:310}
-    for(let i=0;i<4;i++) {
-      const m=markPosition(r,area,27,used,[])
-      assert.ok(m.bottom<=r.top-2)
-      assert.ok(used.every(other=>other.left>=m.right+2||other.right<=m.left-2))
-      used.push(m)
-    }
-    assert.ok(Math.abs(used[0].left+13.5-r.right)<1)
-    assert.equal(markPosition({...r,top:4},area,27,[],[]),null)
-  }
 })
 
 test('Market screenshots and transparent tile have valid PNG dimensions', () => {

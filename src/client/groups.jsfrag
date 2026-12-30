@@ -1,0 +1,129 @@
+        // Source (colour and numbering) is independent of the destination draft.
+        const sideOrigin=r=>r.route==='side'||r.route==='back'
+        const groupLabel=(side,n,t)=>t(side?'sideNotes':'mainNotes')+' '+n
+        function NoteGroups({records,...props}) {
+          const groups=React.useMemo(()=>{
+            const main=[],side=[]
+            for(const r of records) {
+              const group=sideOrigin(r)?side:main
+              const repeat=group.filter(other=>other.sourceId===r.sourceId && other.text===r.text).length
+              const same=other=>sideOrigin(other)===sideOrigin(r) && other.sourceId===r.sourceId
+              const total=records.filter(other=>same(other) && other.text===r.text).length
+              const context=records.find(other=>same(other) && other.text!==r.text && other.text.includes(r.text))?.text
+              group.push({...r,n:group.length+1,repeat,total,context})
+            }
+            return [main,side]
+          },[records])
+          return groups.map((group,i)=>group.length ? h(NoteGroup,{...props,key:i,records:group,side:!!i}) : null)
+        }
+        function NoteGroup({records,side,mode,t,locked,update,edit,remove,replace}) {
+          const trigger=React.useRef(null),panelId=React.useId()
+          const [open,setOpen]=React.useState(false)
+          const close=React.useCallback(()=>setOpen(false),[])
+          const [flags,setFlags]=React.useState({})
+          React.useEffect(()=>{
+            if(mode!=='sent') return
+            let active=true
+            const keys=records.map(r=>r.reviewKey).filter(Boolean)
+            if(keys.length) hydrate(keys,trigger.current?.closest('[data-conversation-content]')?.dataset.conversationSession).then(()=>{if(active)setFlags(Object.fromEntries(keys.map(k=>[k,!!readPosition(k)])))})
+            return ()=>{active=false}
+          },[mode,records])
+          const label=groupLabel(side,records.length,t)
+          function toggle(r) {
+            if(!r.reviewKey) return
+            const value=!flags[r.reviewKey]
+            storePosition(r.reviewKey,value,trigger.current?.closest('[data-conversation-content]')?.dataset.conversationSession)
+            setFlags({...flags,[r.reviewKey]:value})
+          }
+          async function reselect(record,value=record.comment) {
+            const button=trigger.current,host=button?.closest('[data-conversation-content]')
+            if(!host)return
+            const id=host.dataset.conversationSession
+            close()
+            const source=await loadSource(record,button,mode!=='draft').catch(()=>null)
+            if(!source || !button.isConnected) {inputFor(id)?.notify('error',t('notFound'));return}
+            const sourceId=source.dataset.conversationSession
+            const found=noteRange(record,button,mode!=='draft')
+            if(found) {revealRange(source,found.range);settleJump(record,button,mode!=='draft',++travel)}
+            announce({trigger:button,sourceId,label:t('selectAgain'),replace:async next=>{
+              const currentTurn=Number(button.closest('[data-chat-turn]')?.dataset.chatTurn)
+              if(mode!=='draft' && id===sourceId && currentTurn && next.anchor.turn>=currentTurn) {
+                inputFor(id)?.notify('error',t('invalidRange'));return
+              }
+              announce(null)
+              if(!button.isConnected || actions.current.locked) return
+              const current=actions.current.records.find(r=>r.id===record.id)
+              if(!current || current.text!==record.text || current.comment!==record.comment) return
+              if(mode==='sent') {
+                const pencil=button.closest('[data-chat-node-key]')?.querySelector('[data-chat-extras-edit]')
+                const ok=await openMessageEditors.get(pencil)?.(pencil,{note:record,value,replacement:next})
+                if(!ok) inputFor(id)?.notify('error',t('cannotEdit'))
+              } else if(mode==='edit') {update(record.id,value);replace(record.id,next)}
+              else if(!changeNotes(inputFor(id),record.id,value,id,next)) inputFor(id)?.notify('error',t('busy'))
+            }})
+          }
+          const actions=React.useRef(null)
+          React.useLayoutEffect(()=>{actions.current={locked,update,records,close,reselect}})
+          React.useLayoutEffect(()=>{
+            const button=trigger.current
+            return ()=>{if(button && flash?.trigger===button) announce(null)}
+          },[])
+          // Only the expanded historical group (or its brief inspection)
+          // participates in layout. Closed history stays out of the registry.
+          React.useLayoutEffect(()=>{
+            if(mode==='sent') {
+              if(!open) return
+              frameNotes(trigger.current,records)
+            }
+            return registerMarks(trigger.current,records,mode,actions)
+          },[records,mode,mode==='sent' && open])
+          function editItem(record,event) {
+            close()
+            if(mode==='sent') editFromMark(record,trigger.current,mode,actions)
+            else edit(record,event,reselect)
+          }
+          function discard(id) {
+            remove(id===null?new Set(records.map(r=>r.id)):id)
+            if(id===null||records.length===1) {
+              const editor=trigger.current?.closest('.ce-edit')
+              close()
+              if(editor) requestAnimationFrame(()=>editor.querySelector('.ce-edit-text')?.focus({preventScroll:true}))
+            }
+          }
+          return h(React.Fragment,null,
+            h('button',{ref:trigger,type:'button',className:'ce-summary','data-note-origin':side?'side':'main',
+              'data-chat-extras-notes':mode==='draft'?'':undefined,'data-ce-sent-notes':mode==='sent'?'':undefined,
+              'data-count':records.length,'data-returned':records.some(r=>r.route==='back')||undefined,
+              'aria-label':label,'aria-expanded':open,'aria-haspopup':'dialog','aria-controls':open?panelId:undefined,
+              disabled:mode==='edit' && locked,onClick:e=>{e.stopPropagation();setOpen(v=>!v)},
+              onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp') {
+                e.preventDefault();e.stopPropagation();setOpen(true)
+                requestAnimationFrame(()=>document.getElementById(panelId)?.firstElementChild?.focus({preventScroll:true}))
+              }}},icon('message-square-text',14),label),
+            open && h(NotePanel,{records,flags,toggle,reselect,trigger,panelId,t,close,locked,actions,readOnly:mode==='sent',update,
+              edit:editItem,remove:discard}))
+        }
+        function SentNotes({node,interactive,t}) {
+          const host=React.useRef(null), raw=node.data.records
+          const [records,setRecords]=React.useState(raw)
+          React.useLayoutEffect(()=>{
+            if(!interactive) return
+            const button=host.current,root=button.closest('[data-conversation-content]')
+            const id=button.closest('[data-chat-node-key]')?.dataset.chatNodeKey?.slice('13:input-message'.length)
+            let live=true
+            const sync=()=>{if(live) setRecords(sentRecords(button,raw))}
+            sync()
+            if(root && id) hydrate([sentKey(root.dataset.conversationSession,id)],root.dataset.conversationSession).then(sync)
+            return ()=>{live=false}
+          },[raw,interactive])
+          if(!interactive) return h('span',{'data-text-interaction-exclude':''},[false,true].map(side=>{
+            const n=raw.filter(r=>sideOrigin(r)===side).length
+            return n ? groupLabel(side,n,t) : ''
+          }).filter(Boolean).join('  '))
+          return h('span',{ref:host,className:'ce ce-sent','data-text-interaction-exclude':''},
+            h(NoteGroups,{records,t,mode:'sent'}))
+        }
+        ctx.effect(()=>ctx.uiConversation.userText.register(sentRule),'chat-extras: sent annotation syntax')
+        ctx.effect(()=>ctx.slots.inject('conversation.user.text.node',()=>ctx.slots.register({
+          name:'conversation.user.text.node',key:SENT_ID,locale:NS,priority:100,
+        },SentNotes)),'chat-extras: sent annotation pill')

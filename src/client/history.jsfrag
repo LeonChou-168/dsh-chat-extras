@@ -1,0 +1,107 @@
+        // Revisions stay on the same session; no file rewind and no draft replacement.
+        // Keep unsubmitted edits (including File objects) in this plugin instance.
+        // Never serialize private files, DOM nodes or upload receipts to disk.
+        const editDrafts=new Map()
+        ctx.effect(()=>()=>editDrafts.clear(),'chat-extras: release local edit buffers')
+        // A replacement advances the live message. Its content may have been
+        // drafted from any earlier revision, without changing that revision.
+        function VersionSwitcher({count,index,onPick,busy,t}) {
+          if(!count) return null
+          const arrow=(older,idx)=>h('button',{type:'button',className:'ce-history',
+            disabled:busy||idx<0||idx>=count,'aria-label':t(older?'older':'newer'),
+            onClick:()=>onPick(idx)},
+            h('svg',{width:14,height:14,viewBox:'0 0 16 16',fill:'none',stroke:'currentColor',strokeWidth:1.65},
+              h('path',{d:older?'M10 3L5 8l5 5':'M6 3l5 5-5 5'})))
+          if(index>=0) return h('span',{className:'ce-pager'},
+            arrow(true,index+1),h('span',null,(count-index)+'/'+count),arrow(false,index-1))
+          return h('button',{type:'button',disabled:busy,className:'ce-history','aria-label':t('history'),onClick:()=>onPick(0)},
+            h('svg',{width:17,height:17,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},
+              h('path',{d:'M3 11a9 9 0 1 1 2.5 7M3 5v6h6m3-4v5l3 2'})))
+        }
+        // Only metadata crosses a reload. Do not put content, file names or receipts
+        // for uploads into browser storage. A query is safe; never replay a POST.
+        const uncertainEdits=new Map(), checks=new Map()
+        const receiptKey=key=>'dsh.chat-extras.pending:'+key
+        function recallEdit(key) {
+          if(uncertainEdits.has(key))return uncertainEdits.get(key)
+          try{
+            const op=JSON.parse(sessionStorage.getItem(receiptKey(key)))
+            if(op && key===op.sessionId+':'+op.messageId && typeof op.operationId==='string'){
+              uncertainEdits.set(key,op)
+              return op
+            }
+          }catch{}
+          return null
+        }
+        function trackEdit(key,op) {
+          uncertainEdits.set(key,op)
+          try{sessionStorage.setItem(receiptKey(key),JSON.stringify(op))}catch{}
+        }
+        function forgetEdit(key,op) {
+          if(recallEdit(key)?.operationId!==op.operationId)return
+          uncertainEdits.delete(key)
+          try{sessionStorage.removeItem(receiptKey(key))}catch{}
+        }
+        async function checkEdit(key,op) {
+          if(checks.has(op.operationId))return checks.get(op.operationId)
+          const check=(async()=>{
+            let misses=0
+            for(const delay of [0,300,800,1600]){
+              if(delay)await new Promise(r=>setTimeout(r,delay))
+              try{
+                const response=await fetch('/chat-extras/api/edit-status?'+new URLSearchParams(op),
+                  {cache:'no-store',signal:AbortSignal.timeout(3500)})
+                if(!response.ok)continue
+                const result=await response.json()
+                if(result.ok && result.sessionId===op.sessionId && result.messageId){
+                  forgetEdit(key,op)
+                  return result
+                }
+                if(result.error==='not-seen'){
+                  if(++misses<3)continue
+                }else if(['pending','unknown'].includes(result.error)){misses=0;continue}
+                if(result.ok===false && result.error){
+                  forgetEdit(key,op)
+                  return result
+                }
+              }catch{}
+            }
+            return {ok:false,error:'unknown'}
+          })()
+          checks.set(op.operationId,check)
+          try{return await check}finally{checks.delete(op.operationId)}
+        }
+        // Restore unresolved request IDs even if the old row is no longer visible
+        // after a reload. Only check a session that the user has actually opened.
+        function reconcileSession(sessionId) {
+          let keys=[]
+          try{keys=Object.keys(sessionStorage).filter(k=>k.startsWith(receiptKey(sessionId+':')))}catch{}
+          for(const name of keys) {
+            const key=name.slice(receiptKey('').length)
+            if(uncertainEdits.has(key))continue
+            const op=recallEdit(key)
+            if(!op || op.sessionId!==sessionId)continue
+            checkEdit(key,op).then(result=>{
+              if(result.ok)editDrafts.delete(key)
+            })
+          }
+        }
+        function makeHistory(target) {
+          const cache=new Map()
+          async function read(index){
+            if(index===-1)return {messageId:target.messageId,parts:target.original}
+            if(index<0 || index>=target.historyCount)throw Error('invalid version')
+            const params=new URLSearchParams({sessionId:target.sessionId,messageId:target.messageId,revision:target.revision,index})
+            const res=await fetch('/chat-extras/api/version?'+params,{signal:AbortSignal.timeout(9000)})
+            const result=await res.json()
+            if(!res.ok||!result.ok||!Array.isArray(result.version?.parts))throw Error(result.error||'invalid version')
+            return result.version
+          }
+          return index=>{
+            const job=cache.get(index)||read(index)
+            cache.delete(index);cache.set(index,job)
+            if(cache.size>3)cache.delete(cache.keys().next().value)
+            job.catch(()=>{if(cache.get(index)===job)cache.delete(index)})
+            return job
+          }
+        }

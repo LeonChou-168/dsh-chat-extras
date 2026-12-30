@@ -1,0 +1,258 @@
+        function EditAction({sessionId,messageId,t}) {
+          const draftKey=sessionId+':'+messageId
+          const resumed=React.useRef(null)
+          const [target,setTarget]=React.useState(null)
+          const [busy,setBusy]=React.useState(false)
+          const pencil=React.useRef(null)
+          React.useLayoutEffect(()=>{
+            const button=pencil.current
+            if(!button) return
+            openMessageEditors.set(button,begin)
+            return ()=>{openMessageEditors.delete(button)}
+          })
+          React.useEffect(()=>{
+            if(resumed.current===draftKey || !pencil.current || target) return
+            resumed.current=draftKey
+            if(editDrafts.has(draftKey)) begin(pencil.current)
+          },[draftKey,target])
+          async function begin(button,change) {
+            if(busy || target) return false
+            const row=button.closest('[data-chat-node-key][data-chat-flow-kind="user"]')
+            if(!row?.querySelector(':scope > [data-slot="conversation.chat.node"]')) {
+              inputFor(sessionId)?.notify('error',t('cannotEdit'));return
+            }
+            const key=row.dataset.chatNodeKey
+            setBusy(true)
+            try {
+              const response=await fetch('/chat-extras/api/candidates?sessionId='+encodeURIComponent(sessionId)+'&messageId='+encodeURIComponent(messageId))
+              const data=await response.json()
+              if(!button.isConnected || !row.contains(button) || row.dataset.chatNodeKey!==key) return
+              const item=data.candidates?.find(c=>c.messageId===messageId)
+              if(!item?.editable || !Array.isArray(item.parts)) {
+                if(!change) inputFor(sessionId)?.notify('error',t('cannotEdit'))
+                return false
+              }
+              const saved=editDrafts.get(draftKey)
+
+              const next={...item,draftKey,original:item.parts,revision:data.revision,sessionId,row,button,canAttach:data.editUploads===true}
+              next.history=makeHistory(next)
+              next.baseId=messageId
+              if(saved) {
+                const base=await next.history(saved.historyIndex)
+                if(base.messageId!==saved.baseId)return false
+                Object.assign(next,saved,{parts:base.parts,resumed:true})
+              }
+              await hydrate([sentKey(sessionId,next.baseId)],sessionId)
+              if(!button.isConnected || row.dataset.chatNodeKey!==key) return false
+              if(change) {
+                if(!change.replacement && pending!==change.state) return false
+                const fields=structuredClone(next.fields||editFields(next))
+                const match=fields.find(f=>f.record?.id===change.note.id)
+                if(!match || match.record.text!==change.note.text || match.value!==change.note.comment) return false
+                match.value=change.value
+                if(change.replacement) {match.record={...match.record,...change.replacement};match.reselected=true}
+                next.fields=fields
+              }
+              setTarget(next)
+              return true
+            } catch { inputFor(sessionId)?.notify('error',t('cannotEdit')) }
+            finally { setBusy(false) }
+          }
+          function cancel() {
+            const button=target.button
+            editDrafts.delete(target.draftKey)
+            setTarget(null)
+            requestAnimationFrame(()=>button.focus({preventScroll:true}))
+          }
+          // Render beside the original slot in the measured chat flow. Hiding
+          // the slot keeps DSH's mounted message, action state and anchors intact.
+          return h(React.Fragment,null,
+            h(Tooltip,{label:t('editMessage'),side:'top',gap:3},h('button',{type:'button',ref:pencil,className:'ce ce-pencil','data-chat-extras-edit':'','aria-label':t('editMessage'),disabled:busy,onClick:e=>begin(e.currentTarget)},icon('pencil',14))),
+            target && target.sessionId===sessionId && target.messageId===messageId && createPortal(
+              h(EditMessage,{sessionId,target,t,cancel,close:()=>setTarget(null)}),target.row))
+        }
+        function EditMessage({sessionId,target,t,cancel,close}) {
+          const [fields,setFields]=React.useState(()=>target.fields||editFields(target))
+          const [removed,setRemoved]=React.useState(()=>target.removed||[])
+          const [baseId,setBaseId]=React.useState(target.baseId)
+          const drafts=React.useRef(target.drafts || new Map())
+          const switching=React.useRef(false)
+          const [historyIndex,setHistoryIndex]=React.useState(target.historyIndex??-1)
+          const [parts,setParts]=React.useState(target.parts)
+          const [uncertain,setUncertain]=React.useState(()=>!!recallEdit(target.draftKey))
+          const attachments=parts.map((part,index)=>({part,index})).filter(({part,index})=>part.type!=='text'&&!removed.includes(index))
+          const records=fields.filter(f=>f.kind==='note'&&!f.removed).map((f,i)=>({...f.record,n:i+1,comment:f.value}))
+          const body=fields.filter(f=>f.kind!=='note')
+          const texts=editTexts(fields)
+          const setValue=(key,value)=>setFields(fs=>fs.map(f=>f.key===key?{...f,value}:f))
+          const [busy,setBusy]=React.useState(false), [error,setError]=React.useState('')
+          const field=React.useRef(null), submitting=React.useRef(false), box=React.useRef(null)
+          const intake=useEditIntake(box,field,sessionId,submitting,t,setError,target.added)
+          const active=React.useRef(true)
+          React.useLayoutEffect(()=>{active.current=true;return ()=>{
+            active.current=false
+            if(flash?.owner===target.draftKey) announce(null)
+          }},[target.draftKey])
+          React.useLayoutEffect(()=>{
+            if(!active.current) return
+            const buffer={baseId,historyIndex,fields,removed,added:intake.added}
+            const dirty=removed.length || intake.added.length || fields.some(f=>f.removed||f.reselected||f.initial!==f.value)
+            if(dirty || historyIndex===-1) drafts.current.set(baseId,buffer)
+            else drafts.current.delete(baseId)
+            editDrafts.set(target.draftKey,{turn:target.turn,...buffer,drafts:drafts.current})
+          },[baseId,historyIndex,fields,removed,intake.added,target])
+          function discard(ids) {
+            const keys=new Set(fields.filter(f=>!f.removed && f.record && (ids instanceof Set?ids.has(f.record.id):ids===f.record.id)).map(f=>f.key))
+            setFields(fs=>fs.map(f=>keys.has(f.key)?{...f,removed:true}:f))
+            const base=baseId
+            announce({owner:target.draftKey,label:t('deleted'),action:t('undo'),run:()=>{
+              if(active.current && editDrafts.get(target.draftKey)?.baseId===base && !submitting.current)
+                setFields(fs=>fs.map(f=>keys.has(f.key)?{...f,removed:false}:f))
+            }})
+          }
+          async function pick(index) {
+            if(switching.current || submitting.current || index===historyIndex) return
+            switching.current=true;setBusy(true)
+            try {
+              const v=await target.history(index)
+              const saved=drafts.current.get(v.messageId)
+              if(!saved) await hydrate([sentKey(sessionId,v.messageId)],sessionId)
+              if(!active.current) return
+              const fields=saved?.fields??editFields({...target,parts:v.parts,baseId:v.messageId})
+              if(flash?.owner===target.draftKey || flash?.replace) announce(null)
+              setFields(fields);setParts(v.parts);setBaseId(v.messageId);setHistoryIndex(index);setRemoved(saved?.removed||[])
+              const adjacent=index+(index>historyIndex?1:-1)
+              if(index>=0 && adjacent>=0 && adjacent<target.historyCount)target.history(adjacent).catch(()=>{})
+              intake.setAdded(saved?.added||[]);setError('')
+              requestAnimationFrame(()=>{if(active.current)intake.refocus()})
+            } catch(e){if(active.current)setError(t(e.message==='stale'?'stale':'cannotEdit'))}
+            finally {switching.current=false;setBusy(false)}
+          }
+          const exit=()=>historyIndex<0?cancel():pick(-1)
+          const hasFiles=attachments.length+intake.added.length>0
+          const canSend=hasFiles || texts.some(v=>v.trim())
+          React.useLayoutEffect(()=>{
+            const el=field.current
+            if(target.resumed) return
+            el.focus({preventScroll:true})
+            el.setSelectionRange(el.value.length,el.value.length)
+            el.scrollTop=el.scrollHeight
+            el.parentElement.scrollTop=el.parentElement.scrollHeight
+            const root=el.closest('[data-conversation-content]')
+            const scroll=root?.querySelector('[data-conversation-scroll]')
+            if(!scroll) return
+            let frame=0, firstLayout=true
+            const reveal=()=>{
+              if(!target.row.contains(document.activeElement)) return
+              const box=target.row.getBoundingClientRect(), area=bounds(root)
+              // On entry, include nearby sources above the editor if both fit.
+              // Never move the other chat or pull the user back while typing.
+              if(firstLayout) {
+                firstLayout=false
+                let top=box.top
+                for(const record of records) {
+                  const found=noteRange(record,el,true)
+                  if(found?.source!==root) continue
+                  const last=markerRect(found.range)
+                  if(!last) continue
+                  const y=last.top-markSize-markGap
+                  if(y<top && box.bottom-y<=area.bottom-area.top-16) top=y
+                }
+                if(top<box.top && top<area.top+8) {scroll.scrollTop+=top-area.top-8;return}
+              }
+              // Keep nearby replies visible; only scroll if the editor is clipped.
+              if(box.top<area.top+8 || box.height>area.bottom-area.top-16) scroll.scrollTop+=box.top-area.top-8
+              else if(box.bottom>area.bottom-8) scroll.scrollTop+=box.bottom-area.bottom+8
+            }
+            // Only follow editor resizes, never ordinary reading/scrolling.
+            const observer=new ResizeObserver(()=>{
+              cancelAnimationFrame(frame)
+              frame=requestAnimationFrame(reveal)
+            })
+            observer.observe(target.row)
+            return ()=>{observer.disconnect();cancelAnimationFrame(frame)}
+          },[target])
+          function onKeyDown(e) {
+            e.stopPropagation()
+            if(e.nativeEvent.isComposing || e.keyCode===229) return
+            if(submitting.current) {if(e.key==='Escape') intake.abort();return}
+            if(e.key==='Escape') {e.preventDefault();exit()}
+            else if(e.target.tagName==='TEXTAREA' && (e.ctrlKey||e.metaKey) && e.key==='Enter') {e.preventDefault();send()}
+          }
+          function finish(result) {
+            if(result.ok) {
+              editDrafts.delete(target.draftKey)
+              if(active.current)close()
+              return
+            }
+            if(!active.current)return
+            const unknown=result.error==='unknown'
+            setUncertain(unknown)
+            const key={busy:'editingBusy',stale:'stale',imageModel:'imageModel',upload:'uploadFailed',
+              attachment:'uploadFailed',unknown:'unknownResult','not-seen':'notSeen'}[result.error]
+            setError(result.detail || t(key||'editFailed'))
+          }
+          async function verify(op) {
+            if(active.current)setError(t('checking'))
+            finish(await checkEdit(target.draftKey,op))
+          }
+          React.useEffect(()=>{
+            const online=()=>{if(recallEdit(target.draftKey))send()}
+            online()
+            window.addEventListener('online',online)
+            return ()=>window.removeEventListener('online',online)
+          },[target])
+          async function send() {
+            const key=target.draftKey,prior=recallEdit(key)
+            if(switching.current || submitting.current || (!prior && !canSend))return
+            if(!prior && intake.added.length && !target.canAttach){setError(t('restartForFiles'));return}
+            submitting.current=true;setBusy(true);setError('')
+            try {
+              if(prior){await verify(prior);return}
+              const receipts=await intake.upload()
+              if(!receipts || !active.current)return
+              const op={sessionId,messageId:target.messageId,operationId:crypto.randomUUID(),revision:target.revision}
+              const body=JSON.stringify({...op,baseId,positions:locations(records),seq:target.seq,texts,removed,receipts})
+              trackEdit(key,op)
+              let result
+              try{
+                const response=await fetch('/chat-extras/api/edit',{method:'POST',headers:{'content-type':'application/json'},
+                  body,signal:AbortSignal.timeout(15000)})
+                result=await response.json()
+                if(response.status>=500 || typeof result?.ok!=='boolean' || ['pending','unknown'].includes(result.error) ||
+                   (result.ok && (!result.messageId||result.sessionId!==sessionId)))throw Error('No conclusive receipt')
+              }catch{await verify(op);return}
+              forgetEdit(key,op)
+              finish(result)
+            }finally{submitting.current=false;if(active.current)setBusy(false)}
+          }
+          return h('div',{ref:box,className:'ce ce-edit','data-text-interaction-exclude':'',role:'group','aria-label':t('editMessage'),'aria-busy':busy,
+              onFocusCapture:e=>focusEdit(e.currentTarget),onPointerDownCapture:e=>focusEdit(e.currentTarget),
+              onKeyDown,onClick:e=>{e.stopPropagation();if(e.target===box.current || e.target.tagName==='FOOTER') intake.refocus()},onPointerDown:e=>e.stopPropagation()},
+            h('input',{type:'file',hidden:true,multiple:true,disabled:busy,key:'file:'+baseId,ref:intake.picker,onChange:e=>{
+              intake.add(Array.from(e.currentTarget.files));e.currentTarget.value=''
+            }}),
+            hasFiles && h('div',{ref:intake.rail,className:'ce-assets'},
+              attachments.map(({part,index})=>h(EditAttachment,{key:baseId+index,part,sessionId,t,busy,
+                remove:()=>{setRemoved(old=>[...old,index]);setError('');intake.refocus()}})),
+              intake.added.map(({key,part})=>h(EditAttachment,{key,part,sessionId,t,busy,remove:()=>intake.remove(key)}))),
+            records.length>0 && h('div',{key:'notes:'+baseId,className:'ce-edit-notes'},h(NoteGroups,{records,t,mode:'edit',locked:busy,
+              remove:discard,
+              replace:(id,next)=>setFields(fs=>fs.map(f=>f.record?.id===id?{...f,reselected:true,record:{...f.record,...next}}:f)),
+              update:(id,value)=>setFields(fs=>fs.map(f=>f.record?.id===id?{...f,value}:f))})),
+            h('div',{key:'body:'+baseId,className:'ce-edit-fields'},body.map(f=>h('textarea',{
+              ref:f===body.at(-1)?field:undefined,key:f.key,rows:1,readOnly:busy,value:f.value,
+              className:f.kind==='quote'?'ce-edit-quote':'ce-edit-text',
+              'aria-label':t(f.kind==='quote'?'quote':'editMessage'),placeholder:t(f.kind==='quote'?'quote':'body'),
+              onChange:e=>setValue(f.key,e.target.value)}))),
+            historyIndex<0 && target.historyCount>0 && ['error','aborted','blocked'].includes(target.outcome) && h('small',null,t('failedTurn')),
+            error && h('p',{role:'alert'},error),
+            h('footer',null,
+              h('button',{type:'button',className:'ce-attach',disabled:busy,'aria-label':t('attach'),title:t('attach'),
+                onClick:()=>intake.picker.current.click()},h(IconPaperclipOutlineRegular,{size:18})),
+              h('small',{'aria-live':'polite',className:'ce-controls'},intake.progress || h(React.Fragment,null,
+                h(VersionSwitcher,{count:target.historyCount,index:historyIndex,onPick:pick,busy,t}),
+                target.impactCount>0 && h('span',{className:'ce-impact'},t('affected').replace('{n}',target.impactCount)))),
+              h('button',{type:'button',disabled:busy&&!intake.progress,onClick:busy?intake.abort:exit},t(!busy&&historyIndex>=0?'backToEdit':'cancel')),
+              h('button',{type:'button',className:'ce-primary',title:t('editHint'),'aria-description':t('editHint'),'aria-keyshortcuts':'Meta+Enter Control+Enter',disabled:busy||(!uncertain&&!canSend),onClick:send},t(uncertain?'verify':'resend'))))
+        }

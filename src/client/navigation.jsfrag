@@ -1,0 +1,175 @@
+        let flash=null, flashTimer, travel=0, flashSeq=0
+        const listeners=new Set()
+        const subscribeFlash=fn=>{listeners.add(fn);return ()=>listeners.delete(fn)}
+        function announce(value,ms=6000) {
+          clearTimeout(flashTimer)
+          flash=value?{...value,seq:++flashSeq,ms}:null
+          if(value && !value.replace) flashTimer=setTimeout(()=>announce(null),ms)
+          listeners.forEach(fn=>fn())
+        }
+        ctx.effect(()=>{
+          const stop=ctx.sidebarRight.mounted.subscribe(()=>{travel++;if(flash)announce(null)})
+          return ()=>{stop();travel++;clearTimeout(flashTimer);flash=null}
+        },'chat-extras: clear temporary controls')
+        function Flash({t}) {
+          const item=React.useSyncExternalStore(subscribeFlash,()=>flash)
+          React.useEffect(()=>{
+            if(!item) return
+            const cancel=e=>{if(e.key==='Escape'&&!e.isComposing && !pending) announce(null)}
+            document.addEventListener('keydown',cancel)
+            return ()=>document.removeEventListener('keydown',cancel)
+          },[item])
+          if(!item) return null
+          if(!item.replace && nativeToast) {
+            const close=()=>{if(flash===item)announce(null)}
+            const actions=item.run?[{label:item.action,prefix:item.label?'  ':'',onClick:()=>{
+              if(flash!==item)return
+              close();item.run()
+            }}]:undefined
+            return h(nativeToast,{key:item.seq,text:item.label||'',holdMs:Math.max(1000,item.ms-1000),actions,onDone:close})
+          }
+          return bodyPortal(h('div',{className:'ce ce-flash',role:'status'},
+            item.label,item.run && h('button',{type:'button',onClick:()=>{announce(null);item.run()}},item.action),
+            h('button',{type:'button','aria-label':t('cancel'),onClick:()=>announce(null)},icon('x',12))))
+        }
+        const pauseFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+        function bookmark(root) {
+          const s=root?.querySelector('[data-conversation-scroll]')
+          if(!s || !s.clientHeight) return
+          const top=s.getBoundingClientRect().top
+          const node=[...s.querySelectorAll('[data-chat-node-key]')].find(el=>{
+            const b=el.getBoundingClientRect()
+            return b.height && b.bottom>top && b.top<top+s.clientHeight
+          })
+          return {id:root.dataset.conversationSession,key:node?.dataset.chatNodeKey,part:node?.dataset.chatGroupPart,
+            y:node?.getBoundingClientRect().top-top,top:s.scrollTop,tail:s.scrollHeight-s.clientHeight-s.scrollTop<3}
+        }
+        function returnTo(pos) {
+          const root=pos && rootFor(pos.id),s=root?.querySelector('[data-conversation-scroll]')
+          if(!s) return
+          const node=pos.key && [...s.querySelectorAll('[data-chat-node-key]')].find(el=>el.dataset.chatNodeKey===pos.key && el.dataset.chatGroupPart===pos.part)
+          if(pos.tail) s.scrollTop=s.scrollHeight
+          else if(node && node.getClientRects().length) s.scrollTop+=node.getBoundingClientRect().top-s.getBoundingClientRect().top-pos.y
+          else s.scrollTop=pos.top
+        }
+        const reading=new Map()
+        function useReadingPosition(id,card,embedded) {
+          React.useLayoutEffect(()=>{
+            const root=card?.closest('[data-conversation-content]'),s=root?.querySelector('[data-conversation-scroll]')
+            if(!s || !embedded) return
+            const pos=reading.get(id)
+            let frame=0,restoring=!!pos
+            const save=()=>{
+              if(!restoring && s.clientHeight && rootFor(id)===root) reading.set(id,bookmark(root))
+            }
+            let timer
+            const scroll=()=>{clearTimeout(timer);timer=setTimeout(save,100)}
+            if(pos) frame=requestAnimationFrame(()=>{frame=0;returnTo(pos);restoring=false})
+            s.addEventListener('scroll',scroll)
+            return ()=>{cancelAnimationFrame(frame);clearTimeout(timer);s.removeEventListener('scroll',scroll);save()}
+          },[card,id,embedded])
+        }
+        // Resolve only the original conversation. Never invoke the new-chat path
+        // when following an old annotation; preserve a newer tab's draft.
+        async function loadSource(record,button,history) {
+          const host=button.closest('[data-conversation-content]'),main=mainId()
+          const anchor=record.anchor||anchorOf(record.id)
+          const id=record.sourceId||anchor?.sourceId||(record.route==='back'?sideTarget(main)?.id:
+            record.route==='forward'?main:host?.dataset.conversationSession)
+          if(!id || !main) return
+          const target=sideTarget(main)
+          if(id!==main && (!rootFor(id)||!ctx.sidebarRight.isExpanded()||target?.id!==id)) {
+            const row=ctx.sessions.list.getSnapshot().byId[id]
+            if(!row || row.origin==='subagent' || opening.has(main) || ctx.get('workspaces')?.list.getSnapshot().archivedSessionIds?.includes(id)) return
+            if(target?.id) inputFor(target.id)?.persistCurrentDraft?.()
+            const placement=target?.tabId && target.id!==id ? {replaceTab:target.tabId} : {revealIfOpened:true}
+            ctx.sidebarRight.openResourceIn(main,sidechatAddress(id),placement)
+            if(!ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded()
+          } else if(id===main && ctx.sidebarRight.isFullscreen?.()) ctx.sidebarRight.exitFullscreen()
+          for(let i=0;i<100 && (!rootFor(id)||!ctx.sessions.binding(id));i++) await pauseFrame()
+          if(main!==mainId() || !button.isConnected || !rootFor(id)) return
+          const session=ctx.sessions.binding(id)?.session
+          if(!noteRange(record,button,history) && session) {
+            if(Number.isSafeInteger(anchor?.seq) && session.loadThrough) await session.loadThrough(anchor.seq)
+            else for(let page=0;page<12 && ctx.sessions.binding(id)?.eventSource?.getSnapshot().hasMore && button.isConnected;page++) {
+              await session.loadOlder();await pauseFrame()
+              if(noteRange(record,button,history)||session.getSnapshot().historyLoadStatus==='error') break
+            }
+          }
+          await pauseFrame();await pauseFrame()
+          if(anchor) for(let i=0;i<24 && button.isConnected && mainId()===main && !noteRange(record,button,history);i++) await pauseFrame()
+          if(mainId()===main) return rootFor(id)
+        }
+        // History prepends and pane expansion can reconcile an old tail-follow
+        // position a few frames AFTER loadThrough resolves. Correct only when
+        // the intended line is offscreen, and relinquish control on user input.
+        function settleJump(record,button,history,token) {
+          const start=performance.now()
+          let frame
+          const events=['wheel','pointerdown','touchstart','keydown']
+          function stop() {
+            cancelAnimationFrame(frame)
+            for(const event of events) window.removeEventListener(event,stop,true)
+          }
+          const check=()=>{
+            if(!button.isConnected || token!==travel || performance.now()-start>850) {stop();return}
+            const found=noteRange(record,button,history)
+            if(found) {
+              const rect=markerRect(found.range),area=bounds(found.source)
+              if(rect && (rect.top<area.top || rect.bottom>area.bottom)) revealRange(found.source,found.range)
+            }
+            frame=requestAnimationFrame(check)
+          }
+          for(const event of events) window.addEventListener(event,stop,{capture:true,passive:true})
+          frame=requestAnimationFrame(check)
+        }
+        async function navigate(record,button,history,group,t) {
+          const token=++travel, main=mainId(), side=sideTarget(main), expanded=ctx.sidebarRight.isExpanded()
+          const positions=[bookmark(rootFor(main)),side && bookmark(rootFor(side.id))].filter(Boolean)
+          const focus=document.activeElement
+          const start=button.closest('[data-conversation-content]')
+          const clicked=noteRange(record,button,history)
+          try {
+            if(!clicked || (record.route==='back'&&!expanded)) await loadSource(record,button,history)
+            if(travel!==token || !button.isConnected || main!==mainId()) return false
+            const found=noteRange(record,button,history)
+            if(!found || !inspectNote(record,button,history,group)) return false
+            if(!clicked || start!==found.source) settleJump(record,button,history,token)
+            const changed=positions.some(pos=>Math.abs((rootFor(pos.id)?.querySelector('[data-conversation-scroll]')?.scrollTop??pos.top)-pos.top)>24)
+            if(changed || start!==found.source || !clicked) {
+              const visited=sideTarget(main)?.id
+              announce({action:t('returnTo'),run:async()=>{
+                if(main!==mainId() || sideTarget(main)?.id!==visited) return
+                travel++;endInspection()
+                if(side && side.id!==visited) {
+                  inputFor(visited)?.persistCurrentDraft?.()
+                  const tab=sideTarget(main)
+                  ctx.sidebarRight.openResourceIn(main,sidechatAddress(side.id),tab?.tabId?{replaceTab:tab.tabId}:{revealIfOpened:true})
+                  for(let i=0;i<90 && !rootFor(side.id);i++) await pauseFrame()
+                }
+                if(main!==mainId()) return
+                if(!expanded && ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded()
+                await pauseFrame();await pauseFrame()
+                positions.forEach(returnTo)
+                const restore=focus?.isConnected && focus!==document.body ? focus : button
+                restore.focus({preventScroll:true})
+              }},15000)
+            }
+            return true
+          } catch {return false}
+        }
+        function Preview({value,lines,t,full=false,onClick,label,className,disabled}) {
+          const [open,setOpen]=React.useState(false),[overflow,setOverflow]=React.useState(false)
+          const ref=React.useRef(null)
+          React.useLayoutEffect(()=>{
+            const p=ref.current
+            const measure=()=>setOverflow(p.scrollHeight>lines*19+1)
+            const observer=new ResizeObserver(measure)
+            observer.observe(p);measure()
+            return ()=>observer.disconnect()
+          },[value,lines])
+          return h(React.Fragment,null,h('button',{ref,type:'button',className,disabled,onClick,
+            'aria-label':label+' · '+value,style:full||open?undefined:{maxHeight:lines*19,overflow:'hidden'}},value),
+            !full && overflow && h('button',{type:'button',className:'ce-expand','aria-expanded':open,
+              onKeyDown:e=>e.stopPropagation(),onClick:e=>{e.stopPropagation();setOpen(!open)}},t(open?'collapse':'expand')))
+        }

@@ -1,0 +1,147 @@
+        function watchLayout(root, callback, invalidate) {
+          let frame = 0
+          const tick = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; callback() }) }
+          const resize = new ResizeObserver(tick)
+          const mutations = new MutationObserver(changes=>{invalidate?.(changes);tick()})
+          if (root) {
+            resize.observe(root)
+            for (const el of root.querySelectorAll('[data-composer-card],[data-chat-following-tail],[data-conversation-scroll]')) resize.observe(el)
+            mutations.observe(root, { childList: true, subtree: true, characterData: true })
+          }
+          window.addEventListener('scroll', tick, true)
+          window.addEventListener('resize', tick)
+          callback()
+          return () => {
+            resize.disconnect(); mutations.disconnect(); cancelAnimationFrame(frame)
+            window.removeEventListener('scroll', tick, true); window.removeEventListener('resize', tick)
+          }
+        }
+        function outside(ref, close, trigger) {
+          const down = e => {
+            if(ref.current?.hasAttribute('data-sent') && e.target.closest?.('.ce-mark[data-mode=sent]')) return
+            if (!ref.current?.contains(e.target) && !trigger?.current?.contains(e.target)) close()
+          }
+          const esc = e => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); close() } }
+          document.addEventListener('pointerdown', down, true)
+          document.addEventListener('keydown', esc, true)
+          return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', esc, true) }
+        }
+        const highlightSets = new Map()
+        function highlight(owner, ranges, back=false) {
+          if (!window.CSS?.highlights || !window.Highlight) return
+          if (ranges.length) highlightSets.set(owner, {ranges,back})
+          else highlightSets.delete(owner)
+          for (const [name, isBack] of [['dsh-chat-notes',false],['dsh-return-notes',true]]) {
+            const values=[...highlightSets.values()].filter(v=>v.back===isBack).flatMap(v=>v.ranges)
+            if(values.length) CSS.highlights.set(name,new Highlight(...values))
+            else CSS.highlights.delete(name)
+          }
+        }
+        let pending = null
+        const subs = new Set()
+        function show(value) { pending = value; for (const fn of subs) fn() }
+        const subscribe = fn => { subs.add(fn); return () => subs.delete(fn) }
+        const snapshot = () => pending
+        function AnnotationComposer({ t }) {
+          const state = React.useSyncExternalStore(subscribe, snapshot)
+          return h(React.Fragment,null,h(MarkerLayer,{t,editing:!!state}),h(Flash,{t}),state && bodyPortal(h(CommentBox,{key:state.id,state,t})))
+        }
+        function putNote(input, state, body, t,owner=state.sessionId) {
+          if (!input?.draftSnapshot || input.state.getSnapshot().phase !== 'plain') return false
+          if (state.editing) return changeNotes(input, state.id, body, state.sessionId)
+          const raw = noteText(state.text, body, state.route)
+          const summary = {
+            label: body, title: t('selected'), body: state.text,
+            detail: `注释 · ${state.id} · ${state.route} · ${state.sourceId || state.sessionId}`,
+          }
+          const draft = input.draftSnapshot
+          const rememberAccepted=()=>{if(state.anchor)remember(state.id,{...state.anchor,sourceId:state.sourceId||state.sessionId},owner)}
+          // A retained caret may be in the middle of text or before an older
+          // quote. Append after the whole draft to preserve text and numbering.
+          if (state.route === 'forward' && draft.text.length) {
+            if (draft.command || !input.canInsertReferences()) return false
+            const encoded = format(raw)
+            const quote = {offset:draft.text.length,length:encoded.length,text:raw,summary}
+            input.setDraft({...draft,text:draft.text + encoded + ' ',quotes:[...(draft.quotes || []),quote]})
+            rememberAccepted()
+            return true
+          }
+          const accepted=input.insertQuote(raw,summary)
+          if(accepted)rememberAccepted()
+          return accepted
+        }
+        const crossesPanes = route => route === 'forward' || route === 'back'
+        function CommentBox({ state, t }) {
+          const [comment, setComment] = React.useState(state.comment || '')
+          const [saving, setSaving] = React.useState(false)
+          const savingRef = React.useRef(false)
+          const [error, setError] = React.useState('')
+          const box = React.useRef(null), field = React.useRef(null)
+          React.useLayoutEffect(() => {
+            const origin = rootFor(state.sourceId || state.sessionId)
+            const root = origin?.getClientRects().length && (state.route !== 'back' || isSide(origin)) ? origin : rootFor(state.sessionId)
+            const owner = Symbol()
+            const place = () => {
+              if (!root?.isConnected || !root.getClientRects().length) { if (pending===state) show(null); return }
+              const range = root === origin ? (state.sourceRange || locate(root, state.anchor, state.text)) : null
+              highlight(owner,range ? [range] : [],sideOrigin(state))
+              const rect = range?.getBoundingClientRect() || state.rect
+              const area = bounds(root)
+              const el = box.current
+              el.style.width = Math.max(1, Math.min(296, area.right - area.left - 16)) + 'px'
+              const x = (rect.left + rect.right - el.offsetWidth) / 2
+              const above = rect.top - el.offsetHeight - (state.commit ? markSize+10 : 10)
+              const y = above < area.top + (state.mode==='sent'?30:6) ? rect.bottom + (state.commit ? markSize+12 : 12) : above
+              el.style.left = clamp(x, area.left + 8, area.right - el.offsetWidth - 8) + 'px'
+              el.style.top = clamp(y, area.top + 6, area.bottom - el.offsetHeight - 6) + 'px'
+            }
+            const stop = watchLayout(root, place)
+            const resize = new ResizeObserver(place); resize.observe(box.current)
+            const dismiss = outside(box, () => { if (!savingRef.current && pending===state) show(null) })
+            field.current.focus({preventScroll:true})
+            if(state.editing) field.current.setSelectionRange(field.current.value.length,field.current.value.length)
+            return () => { stop(); resize.disconnect(); dismiss(); highlight(owner, []) }
+          }, [state])
+          async function save() {
+            if (savingRef.current || pending !== state) return
+            if (crossesPanes(state.route) && !state.editing && mainId() !== state.sessionId) { setError(t('noMain')); return }
+            const body = comment.trim()
+            if(state.commit) {
+              if(body===state.comment) {show(null);return}
+              savingRef.current=true;setSaving(true);setError('')
+              try {
+                const ok=await state.commit(body)
+                if(!ok) {setError(t(state.mode==='sent'?'cannotEdit':'busy'));return}
+                if(pending===state) show(null)
+              } catch {setError(t('editFailed'))}
+              finally {savingRef.current=false;setSaving(false)}
+              return
+            }
+            if (state.route === 'forward' && !state.editing) {
+              // Resolve the destination only on confirmation. Esc leaves the sidebar alone.
+              savingRef.current = true
+              setSaving(true); setError('')
+              try {
+                await ask(state.sourceId, (input,id) => putNote(input,state,body,t,id))
+                if (pending === state) show(null)
+              } catch (err) {
+                console.warn('[chat-extras] open side with note',err)
+                setError(t(err?.sidechatHint || 'failed'))
+              } finally { savingRef.current=false; setSaving(false) }
+              return
+            }
+            const input = inputFor(state.sessionId)
+            if (!putNote(input,state,body,t)) { setError(t('busy')); return }
+            show(null); input.focus()
+          }
+          return h('div', { ref:box, className:'ce ce-comment', 'data-route':state.route, 'data-chat-extras-annotation-composer':'', role:'dialog', 'aria-label':t(state.editing?'editNote':'annotate') },
+            state.mode==='sent' ? h('span',{className:'ce-dest ce-stage-hint'},t('sendLater')) : state.route !== 'main' && h('span',{className:'ce-dest'},t(state.route==='back'?'addBack':state.route==='forward'?'ask':'addSide')),
+            h('textarea', { ref:field, readOnly:saving, rows:1, placeholder:t('commentPlaceholder'), value:comment, 'aria-label':t('commentPlaceholder'),
+              onChange:e=>{setComment(e.target.value); e.target.style.height='auto'; e.target.style.height=Math.min(e.target.scrollHeight,110)+'px'},
+              onKeyDown:e=>{e.stopPropagation();if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode!==229){e.preventDefault();save()}} }),
+            state.editing && state.reselect && h('button',{type:'button',className:'ce-change-selection',disabled:saving,
+              onClick:()=>{show(null);state.reselect(comment.trim())}},t('reselect')),
+            h('button', {type:'button',className:'ce-up',disabled:saving,'aria-label':t(state.mode==='sent'?'stageNote':state.editing?'applyNote':'save'),onClick:save},
+              state.editing?h(IconCheckOutlineMedium,{size:16}):icon('arrow-up',14)),
+            error && h('div',{className:'ce-error',role:'alert'},error))
+        }

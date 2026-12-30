@@ -1,0 +1,38 @@
+        function beginNote(sourceRoot, text, route, t) {
+          const selection = window.getSelection()
+          if (!text || !selection?.rangeCount || !sourceRoot) return
+          const sourceId = sourceRoot.dataset.conversationSession
+          const toMain = route === 'back'
+          const targetId = toMain ? mainId() : sourceId
+          if (!targetId || !inputFor(targetId) || (toMain && (sourceId===targetId || !rootFor(targetId)))) {
+            inputFor(sourceId)?.notify('error',t('noMain')); return
+          }
+          const rect = selection.getRangeAt(0).getBoundingClientRect()
+          const anchor = capture()
+          show({id:crypto.randomUUID(),sessionId:targetId,sourceId,route,text,anchor,rect})
+        }
+        function SelectionActions({sessionId, readText, dismiss, clearSelection, t}) {
+          const task=React.useSyncExternalStore(subscribeFlash,()=>flash)
+          const replace=task?.replace && task.sourceId===sessionId
+          const ref=React.useRef(null)
+          const [side,setSide]=React.useState(()=>isSide(rootFor(sessionId)))
+          React.useLayoutEffect(()=>{ setSide(isSide(ref.current?.closest('[data-conversation-content]') || rootFor(sessionId))) },[sessionId])
+          function choose(route) {
+            const root = ref.current?.closest('[data-conversation-content]') || rootFor(sessionId)
+            const text = readText()
+            if(task?.replace) announce(null)
+            if (text) beginNote(root,text,route,t)
+            clearSelection();dismiss()
+          }
+          return h('div',{ref,className:'ce ce-selection',onPointerDown:e=>e.preventDefault()},
+            replace && h('button',{type:'button','data-ce-replace':'',onClick:()=>{
+              const text=readText(),anchor=capture()
+              if(text && anchor && task===flash) {
+                task.replace({text,anchor:{...anchor,sourceId:sessionId},sourceId:sessionId})
+                clearSelection();dismiss()
+              }
+            }},t('useSelection')),
+            h('button',{type:'button','data-chat-extras-annotate':'',onClick:()=>choose(side?'side':'main')},t(side?'addSide':'annotate')),
+            side ? h('button',{type:'button','data-chat-extras-add-back':'',onClick:()=>choose('back')},t('addBack'))
+                 : h('button',{type:'button','data-chat-extras-ask-side':'',onClick:()=>choose('forward')},t('ask')))
+        }

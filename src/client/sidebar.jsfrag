@@ -1,0 +1,166 @@
+        // The sidebar host is the main session, not the source's parent in
+        // DSH's lineage tree. A fresh side chat deliberately has no parent.
+        const mainId = () => ctx.sidebarRight.mounted.getSnapshot()
+        const isSide = root => !!root && (root.dataset.conversationVariant === 'embedded' || !!root.closest('[data-sidechat],[data-sidebar-chat]'))
+        // One side-chat destination per main session. The DSH tab inventory is
+        // authoritative even when the sidebar is collapsed or a file is active.
+        const opening = new Set()
+        const sideCache = new Map()
+        const sideKey = main => 'dsh.chat-extras.side.v1.' + main
+        function rememberSide(main, id) {
+          if (sideCache.get(main) === id) return
+          sideCache.set(main,id)
+          try { localStorage.setItem(sideKey(main),id) } catch {}
+        }
+        function savedSide(main) {
+          let id = sideCache.get(main)
+          try { id ||= localStorage.getItem(sideKey(main)) } catch {}
+          if (!id || id === main) return
+          const row = ctx.sessions.list.getSnapshot().byId[id]
+          if (!row || row.origin === 'subagent' || (row.origin === 'side' && row.parentId !== main)) return
+          if (ctx.get('workspaces')?.list.getSnapshot().archivedSessionIds?.includes(id)) return
+          return id
+        }
+        function sideTabs(main) {
+          const prefix = sidechatAddress('')
+          const rows = ctx.sidebarRight.tabsIn(main)
+          const result = []
+          for (const tab of rows) {
+            if (tab.kind !== 'sidechat' || !tab.contentId?.startsWith(prefix)) continue
+            let id
+            try { id = decodeURIComponent(tab.contentId.slice(prefix.length)) } catch { continue }
+            if (id && id !== main) result.push({ tabId:tab.id, id })
+          }
+          return result
+        }
+        function sideTarget(main, tabs = sideTabs(main)) {
+          const active = ctx.sidebarRight.active()?.id
+          const saved = savedSide(main)
+          return tabs.find(tab => tab.tabId === active) || tabs.find(tab => tab.id === saved)
+            || tabs.at(-1) || (saved ? {id:saved} : undefined)
+        }
+        function keepOnly(main, keep) {
+          // Retire tab occurrences only. Never delete or archive a session, and
+          // never touch a terminal, file or another main session's layout.
+          if (main !== mainId() || !keep?.tabId) return
+          const tabs = sideTabs(main)
+          if (!tabs.some(tab => tab.tabId === keep.tabId && tab.id === keep.id)) return
+          rememberSide(main, keep.id)
+          for (const tab of tabs) {
+            if (tab.tabId === keep.tabId) continue
+            inputFor(tab.id)?.persistCurrentDraft?.()
+            ctx.sidebarRight.closeIn(main, tab.tabId)
+          }
+        }
+        ctx.effect(() => {
+          let stopped = false, scheduled = false
+          const sync = () => {
+            if (scheduled || stopped) return
+            scheduled = true
+            queueMicrotask(() => {
+              scheduled = false
+              const main = mainId()
+              if (stopped || !main || opening.has(main)) return
+              const tabs = sideTabs(main)
+              if (tabs.length) keepOnly(main,sideTarget(main,tabs))
+            })
+          }
+          const onTabs = ctx.sidebarRight.openTabs.subscribe(sync)
+          const onMain = ctx.sidebarRight.mounted.subscribe(sync)
+          sync()
+          return () => { stopped = true; onTabs(); onMain() }
+        }, 'chat-extras: one side chat per main conversation')
+
+        const sideReady = () => !!ctx.sidebarRightTabs.get('sidechat')
+        async function checkSidechat() {
+          if (sideReady()) return
+          let status
+          try {
+            const response = await fetch('/chat-extras/api/sidechat', {cache:'no-store'})
+            if (response.ok) status = (await response.json()).status
+          } catch {}
+          if (sideReady()) return
+          const hints = {installing:'sideInstalling', restart:'sideRestart', disabled:'sideDisabled', failed:'sideFailed'}
+          throw Object.assign(new Error('Side Chat unavailable'), {sidechatHint:hints[status] || 'sideMissing'})
+        }
+        async function ask(sessionId, initialize, fresh = false) {
+          const main = mainId()
+          if (!sideReady()) await checkSidechat()
+          if (mainId() !== main) throw new Error('main conversation changed')
+          if (!main || opening.has(main)) throw new Error('sidebar busy')
+          if (sessionId !== main && !isSide(rootFor(sessionId))) throw new Error('source no longer visible')
+          const source = ctx.sessions.list.getSnapshot().byId[main]
+          if (!source || source.origin === 'subagent') throw new Error('main session unavailable')
+          opening.add(main)
+          try {
+            const previous = sideTarget(main)
+            let id = previous?.id
+            if (fresh || !id) {
+              const workspace = ctx.get('workspaces')?.list.getSnapshot().items.find(w => w.sessionIds.includes(main))
+              id = await ctx.sessions.create(workspace ? {workspaceId:workspace.workspaceId} : {cwd:source.cwd})
+            }
+            if (!id || id === main) throw new Error('invalid side session')
+            await ctx.sessions.using(id, {source:'chatExtras',facets:{conversation:true}}, async ref => {
+              await ref.ready
+              if (mainId() !== main) throw new Error('main conversation changed')
+              const current = sideTarget(main)
+              if (current?.id !== previous?.id) throw new Error('side conversation changed')
+              if (fresh && current?.tabId) inputFor(current.id)?.persistCurrentDraft?.()
+              const placement = fresh && current?.tabId ? {replaceTab:current.tabId} : {revealIfOpened:true}
+              ctx.sidebarRight.openResourceIn(main, sidechatAddress(id), placement)
+              const tab = sideTabs(main).find(item => item.id === id)
+              if (mainId() !== main || !tab) throw new Error('sidebar did not open')
+              keepOnly(main,tab)
+              const input = inputFor(id)
+              if (!input || (initialize && !initialize(input,id))) throw new Error('side composer unavailable')
+              requestAnimationFrame(() => { if (mainId() === main && sideTarget(main)?.id === id) inputFor(id)?.focus() })
+            })
+          } finally { opening.delete(main) }
+        }
+        function newSide(source) {
+          if (!source) return
+          ask(source, undefined, true).catch(err => {
+            inputFor(source)?.notify('error', ctx.locale.bind(NS)(err?.sidechatHint || 'failed'))
+            console.warn('[chat-extras] new side',err)
+          })
+        }
+        // DSH rc.4 rejects duplicate command names. Preserve the registered
+        // /side descriptor and restore it on unload. Never change sessions.fork.
+        ctx.effect(() => {
+          const t = ctx.locale.bind(NS)
+          const cmd = { name:'side', label:()=>t('newSide'), description:()=>t('newSideDesc'),
+            available:()=>true, ui:{kind:'action',run:s=>newSide(s.sessionId)} }
+          const registry = ctx.commandUi.live?.contributions
+          let installed, previous, fallback
+          const sync = () => {
+            const current = registry?.get('side')
+            if (!sideReady()) {
+              if (installed && current === installed) registry.set('side',previous)
+              installed = previous = undefined
+              fallback?.()
+              fallback = undefined
+            } else if (current?.ui?.kind === 'action') {
+              if (current === installed) return
+              fallback?.()
+              fallback = undefined
+              previous = current
+              installed = {...current,...cmd}
+              registry.set('side',installed)
+            } else if (!fallback) {
+              const name = 'newside'
+              if (!registry?.has(name)) fallback = ctx.commandUi.register({...cmd, name})
+            }
+          }
+          const unsubscribe = ctx.sidebarRightTabs.subscribe(sync)
+          sync()
+          const start = e => {
+            if (!sideReady() || !e.target.closest?.('[data-better-sidechat-new],[data-better-sidechat-quick-new],button[data-sidebar-right-guide-entry="sidechat"],[data-sidebar-right-guide-entry="sidechat"] > button:first-child')) return
+            if (!mainId()) return
+            e.preventDefault(); e.stopPropagation(); newSide(mainId())
+          }
+          document.addEventListener('click',start,true)
+          return () => {
+            unsubscribe(); fallback?.(); document.removeEventListener('click',start,true)
+            if (installed && registry.get('side') === installed) registry.set('side',previous)
+          }
+        }, 'chat-extras: independent sidebar command')

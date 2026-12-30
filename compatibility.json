@@ -6,29 +6,5 @@
     "sidechat": "official",
     "annotations": "structured",
     "editing": true
-  },
-  "0.2.3-alpha.3": {
-    "dsh": "0.2.3-alpha.3",
-    "tested": "0.2.3-alpha.3",
-    "adapter": "classic",
-    "sidechat": "official",
-    "annotations": "structured",
-    "editing": true
-  },
-  "0.2.2-rc.5": {
-    "dsh": "0.2.2-rc.5",
-    "tested": "0.2.2-rc.5",
-    "adapter": "classic",
-    "sidechat": "embedded",
-    "annotations": "structured",
-    "editing": false
-  },
-  "0.2.0-rc.1": {
-    "dsh": "0.2.0-rc.1",
-    "tested": "0.2.0-rc.1",
-    "adapter": "classic",
-    "sidechat": "embedded",
-    "annotations": "markdown",
-    "editing": false
   }
 }

@@ -1,0 +1,101 @@
+        // Keep the full quote in the DSH draft. The dock, editor and marks are views
+        // of that draft, never a second list to synchronize after send/undo/delete.
+        const { createPortal } = require('react-dom')
+        // A host may expose the web primitives via the client or package entry.
+        // Resolve each optional component independently; core chat never waits for it.
+        function optionalUI(name) {
+          try { return require(name) || {} }
+          catch (err) {
+            if(err?.code!=='MODULE_NOT_FOUND' && !String(err?.message).includes('missed the module table'))
+              console.warn('[chat-extras] optional UI not available:',name)
+            return {}
+          }
+        }
+        const primitives=optionalUI('@deepseek-ai/dsh-client-ui-primitives/client')
+        const nativeToast=primitives.Toast??optionalUI('@deepseek-ai/dsh-client-ui-primitives').Toast
+        const lineIcon = path => ({size}) => h('svg',{
+          width:size,height:size,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',
+          strokeWidth:1.7,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true
+        },h('path',{d:path}))
+        const {
+          Tooltip = ({children,label,disabled}) => disabled ? children : React.cloneElement(children,{title:label}),
+          IconCheckOutlineMedium = lineIcon('M4 12l5 5L20 6'),
+          IconNewChatOutlineRegular = lineIcon('M5 3h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8l-5 3V5a2 2 0 0 1 2-2ZM8 11h8m-4-4v8'),
+          IconPaperclipOutlineRegular = lineIcon('M7 12v5a5 5 0 0 0 10 0V6a3 3 0 0 0-6 0v11a1 1 0 0 0 2 0V8'),
+          FileTypeIcon = lineIcon('M5 2h9l5 5v15H5ZM14 2v6h5'),
+          fileExtension = name => name.match(/\.([^.]+)$/)?.[1] || '',
+          fileSizeText = bytes => Number.isFinite(bytes) ? bytes + ' B' : ''
+        } = primitives
+        // Lucide 0.468.0, ISC. See docs/LUCIDE-LICENSE.txt.
+        const icons = {"pencil":[["path",{"d":"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z","key":"1a8usu"}],["path",{"d":"m15 5 4 4","key":"1mk7zo"}]],"arrow-up":[["path",{"d":"m5 12 7-7 7 7","key":"hav0vg"}],["path",{"d":"M12 19V5","key":"x0mq9r"}]],"trash-2":[["path",{"d":"M3 6h18","key":"d0wm0j"}],["path",{"d":"M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6","key":"4alrt4"}],["path",{"d":"M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2","key":"v07s0e"}],["line",{"x1":"10","x2":"10","y1":"11","y2":"17","key":"1uufr5"}],["line",{"x1":"14","x2":"14","y1":"11","y2":"17","key":"xtxkd"}]],"ellipsis":[["circle",{"cx":"12","cy":"12","r":"1","key":"41hilf"}],["circle",{"cx":"19","cy":"12","r":"1","key":"1wjl8i"}],["circle",{"cx":"5","cy":"12","r":"1","key":"1pcz8c"}]],"message-square-text":[["path",{"d":"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z","key":"1lielz"}],["path",{"d":"M13 8H7","key":"14i4kc"}],["path",{"d":"M17 12H7","key":"16if0g"}]],"x":[["path",{"d":"M18 6 6 18","key":"1bl5f8"}],["path",{"d":"m6 6 12 12","key":"d8bk6v"}]]}
+        function icon(name, size = 15) {
+          return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+            icons[name].map(([tag, attrs]) => h(tag, attrs)))
+        }
+        const inputFor = id => {
+          const scope = ctx.sessions.scope(id)
+          return scope && ctx.get('conversation').input.for(scope)
+        }
+        const bodyPortal = el => createPortal(el, document.body)
+        const clamp = (x, low, high) => Math.max(low, Math.min(x, high))
+        const rootFor = id => [...document.querySelectorAll(`[data-conversation-content][data-conversation-session="${CSS.escape(id)}"]`)]
+          .find(el => el.getClientRects().length && !el.closest('[inert],[hidden]'))
+        const noteMeta = q => /^注释 · ([a-f0-9-]+)(?: · (back|side|main|forward) · ([^\s]+))?$/.exec(q.summary?.detail || '')
+        const markId = q => noteMeta(q)?.[1]
+        const format = text => text.split('\n').map(line => '> ' + line).join('\n')
+        const noteText = (text, comment, route) => (route === 'back' ? '来自侧聊 · 所选文本：' : route === 'forward' ? '来自主聊 · 所选文本：' : '所选文本：') + text + (comment ? '\n用户评论：' + comment : '')
+        // v0.3.0 put one bare native quote at the start of a new side draft.
+        // Adapt its display only. Do not rewrite saved drafts on mount or reload.
+        function noteDraft(input, sessionId, embedded) {
+          const draft = input?.draftSnapshot
+          const first = draft?.quotes?.[0]
+          if (!embedded || !first || first.offset !== 0 || first.summary != null || !first.text?.trim() ||
+              !ctx.sessions.binding(sessionId)?.session.getSnapshot().blank) return draft
+          const summary = { body:first.text, label:'', title:'所选文本：', detail:`注释 · 0 · side · ${sessionId}` }
+          return {...draft, quotes:[{...first,summary}, ...draft.quotes.slice(1)]}
+        }
+        function notes(draft) {
+          return (draft?.quotes || []).filter(markId).map((q, i) => ({
+            id: markId(q), n: i + 1, text: q.summary.body, comment: q.summary.label,
+            route: noteMeta(q)?.[2] || 'main', sourceId: noteMeta(q)?.[3],
+          }))
+        }
+        // DSH 0.3.0-rc.4 exposes its semantic snapshot on the session input shell.
+        // Refuse mutations when the host cannot preserve structured references.
+        function changeNotes(input, id, comment, sessionId, replacement) {
+          const draft = noteDraft(input, sessionId, isSide(rootFor(sessionId)))
+          if (!draft || input.state.getSnapshot().phase !== 'plain' || !Array.isArray(draft.references)) return false
+          let text = '', cursor = 0, changed = false
+          const quotes = [], references = []
+          const refs = new Set(draft.references)
+          const spans = [...draft.references, ...(draft.quotes || [])].sort((a,b) => a.offset - b.offset)
+          for (const span of spans) {
+            if (span.offset < cursor) return false
+            text += draft.text.slice(cursor, span.offset)
+            const offset = text.length
+            cursor = span.offset + span.length
+            const value = draft.text.slice(span.offset, cursor)
+            const key = markId(span)
+            if (key && (id instanceof Set ? id.has(key) : key===id)) {
+              if (value !== format(span.text)) return false
+              changed = true
+              if (comment === undefined) {
+                if (draft.text[cursor] === ' ') cursor++
+                continue
+              }
+              const body=replacement?.text ?? span.summary.body
+              const raw = noteText(body, comment, noteMeta(span)?.[2])
+              const encoded = format(raw)
+              quotes.push({ ...span, offset, length: encoded.length, text: raw, summary: { ...span.summary, body, label: comment } })
+              text += encoded
+            } else {
+              const group = refs.has(span) ? references : quotes
+              group.push({ ...span, offset })
+              text += value
+            }
+          }
+          if (!changed) return false
+          input.setDraft({ ...draft, text: text + draft.text.slice(cursor), references, quotes })
+          if(replacement) remember(id,replacement.anchor,sessionId)
+          return true
+        }

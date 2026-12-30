@@ -1,0 +1,94 @@
+        // Resolve within the correct source conversation, regardless of destination.
+        function sourceFor(record,host) {
+          if(!host) return null
+          if(record.sourceId) return rootFor(record.sourceId)
+          if(record.route==='back') return [...document.querySelectorAll('[data-conversation-content]')].find(r=>isSide(r)&&r.getClientRects().length)
+          return record.route==='forward' ? rootFor(mainId()) : host
+        }
+        // Older clients only serialized the quote. Recover from the source pane
+        // and the transcript as it stood before this message, never from the
+        // comment, the current message, or a later reply in this conversation.
+        function recoverRange(root,record,button,history,anchor) {
+          const text=record.text.trim()
+          if(!text) return null
+          const before=history && root.contains(button)?button.closest('[data-chat-node-key]'):null
+          const sources=[...root.querySelectorAll('[data-chat-node-key] [data-text-interaction-source]')]
+          const nearest=[],contextual=[]
+          const limit=anchor?1:record.total||1
+          for(const el of sources.reverse()) {
+            const node=el.closest('[data-chat-node-key]')
+            if(before && (node===before || !(node.compareDocumentPosition(before)&Node.DOCUMENT_POSITION_FOLLOWING))) continue
+            if(anchor && (node.dataset.chatNodeKey!==anchor.key || node.dataset.chatGroupPart!==anchor.part)) continue
+            if(!anchor && node.dataset.chatGroupPart==='reasoning') continue
+            if(!el.getClientRects().length || el.closest('[hidden],[inert],[data-ce-replaced]') ||
+               el.checkVisibility?.({visibilityProperty:true,opacityProperty:true})===false) continue
+            const value=el.textContent, index=[...node.querySelectorAll('[data-text-interaction-source]')].indexOf(el)
+            const hits=[]
+            for(let i=value.indexOf(text);i!==-1;i=value.indexOf(text,i+1)) hits.push(i)
+            if(!hits.length) continue
+            // An offset can move when Markdown rendering changes. Stay in the
+            // original node and recover by occurrence before using proximity.
+            if(anchor) {
+              if(index!==anchor.index && node.querySelectorAll('[data-text-interaction-source]')[anchor.index]?.textContent.includes(text)) continue
+              const contextualHit=hits.find(i=>fingerprint(value.slice(Math.max(0,i-24),i))===anchor.before &&
+                fingerprint(value.slice(i+text.length,i+text.length+24))===anchor.after)
+              const start=contextualHit ?? hits[anchor.occurrence] ?? hits.reduce((a,b)=>Math.abs(b-anchor.from)<Math.abs(a-anchor.from)?b:a)
+              hits.splice(0,hits.length,start)
+            }
+            const here=[],inContext=[]
+            const context=record.context, longer=context ? value.indexOf(context) : -1
+            for(const start of hits) {
+              const matchesContext=longer>=0 && start>=longer && start+text.length<=longer+context.length
+              if(here.length>=limit && !matchesContext) continue
+              const range=rangeAt(el,start,start+text.length,record.text)
+              if(!range?.getClientRects().length || range.startContainer.parentElement?.closest('[data-text-interaction-exclude]')) continue
+              if(anchor) return {range,source:root}
+              if(here.length<limit) here.push(range)
+              if(matchesContext) inContext.push(range)
+              if(here.length>=limit && (longer<0 || inContext.length>=limit)) break
+            }
+            // Prepend older nodes so duplicate legacy notes retain reading order.
+            if(nearest.length<limit) nearest.unshift(...here.slice(0,limit-nearest.length))
+            if(inContext.length) contextual.unshift(...inContext.slice(0,limit-contextual.length))
+            if(nearest.length>=limit && (!context || contextual.length>=limit)) break
+          }
+          const found=contextual.length>=limit ? contextual : nearest
+          const range=found[Math.min(record.repeat||0,found.length-1)]
+          return range ? {range,source:root} : null
+        }
+        function noteRange(record,button,history) {
+          const host=button?.closest('[data-conversation-content]')
+          const anchor=record.anchor||anchorOf(record.id)
+          const source=sourceFor(anchor?.sourceId && !record.sourceId ? {...record,sourceId:anchor.sourceId} : record,host)
+          if(!source || !source.getClientRects().length) return null
+          if(anchor) {
+            if(anchor.sourceId && anchor.sourceId!==source.dataset.conversationSession) return null
+            const range=locate(source,anchor,record.text)
+            if(range?.getClientRects().length) return {range,source}
+          }
+          return recoverRange(source,record,button,history,anchor)
+        }
+        // Include the nearby original lines in the viewport when opening an
+        // old pill. Never highlight the entire set or open another conversation.
+        function frameNotes(button,records) {
+          const regions=new Map()
+          for(const record of records) {
+            const found=noteRange(record,button,true)
+            if(!found) continue
+            const {source,range}=found
+            const rect=markerRect(range)
+            if(!rect) continue
+            const group=regions.get(source)||{top:rect.top,bottom:rect.bottom}
+            group.top=Math.min(group.top,rect.top)
+            group.bottom=Math.max(group.bottom,rect.bottom)
+            regions.set(source,group)
+          }
+          for(const [source,group] of regions) {
+            const scroll=source.querySelector('[data-conversation-scroll]'), area=bounds(source)
+            if(!scroll) continue
+            const top=group.top-markSize-markGap-9
+            const bottom=Math.max(group.bottom,source.contains(button)?button.getBoundingClientRect().bottom:0)+9
+            if(top<area.top && bottom-top<=area.bottom-area.top) scroll.scrollTop+=top-area.top
+            else if(!source.contains(button) && group.bottom>area.bottom) scroll.scrollTop+=group.bottom-area.bottom+9
+          }
+        }

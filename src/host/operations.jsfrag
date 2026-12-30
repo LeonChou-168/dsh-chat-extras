@@ -1,0 +1,28 @@
+// One live submission per session. Completed receipts are reconstructed from
+// the matched replace+user pair, never from the draft, timestamps or text.
+const operationPattern=/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
+const inFlight=new WeakMap(), declines=new WeakMap()
+function requestHash(b) {
+  return createHash('sha256').update(JSON.stringify([b.sessionId,b.messageId,b.seq,b.revision,
+    b.baseId??b.messageId,b.texts??[b.text],b.removed??[],b.receipts??[],b.positions??[]])).digest('hex')
+}
+function rejectOperation(session,op,error){
+  if(op.staged){
+    try{dropPosition(session.id,op.staged.key,op.staged.value)}catch{}
+    delete op.staged
+  }
+  let entries=declines.get(session)
+  if(!entries)declines.set(session,entries=new Map())
+  entries.set(op.id,{...op,error})
+  if(entries.size>128)entries.delete(entries.keys().next().value)
+}
+function operationResult(session,index,op) {
+  const committed=index.receipts.get(op.id)
+  const pendingOp=inFlight.get(session)
+  const live=pendingOp?.id===op.id?pendingOp:null
+  const known=committed||live||declines.get(session)?.get(op.id)
+  if(!known)return null
+  if(known.original!==op.original || (op.hash && known.hash!==op.hash))return {ok:false,error:'operation-conflict'}
+  if(committed)return committed.result
+  return {ok:false,error:live?'pending':known.error}
+}

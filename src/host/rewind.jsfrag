@@ -1,0 +1,110 @@
+/** Host: conversation rewind, file pre-images, pause gate and safe edit boundaries. */
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+
+export const name = 'chat-extras'
+export const inject = ['webServer']
+
+const API_PREFIX = '/chat-extras/api'
+/** File pre-images used by 撤回; capped at 2 MiB per file (like Cline's blob budget). */
+const MAX_PREIMAGE_BYTES = 2 * 1024 * 1024
+
+function storeDir() {
+  return join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'chat-extras', 'rewind')
+}
+
+function readRecords(sessionId) {
+  try {
+    const data = JSON.parse(readFileSync(join(storeDir(), sessionId + '.json'), 'utf8'))
+    return Array.isArray(data.records) ? data.records : []
+  } catch { return [] }
+}
+
+function writeRecords(sessionId, records) {
+  try {
+    mkdirSync(storeDir(), { recursive: true })
+    writeFileSync(join(storeDir(), sessionId + '.json'), JSON.stringify({ records }))
+  } catch { /* best effort */ }
+}
+
+/** The file paths a file-mutating tool call is about to touch. */
+function pathsOf(exec) {
+  const name = exec?.name
+  const args = exec?.arguments || {}
+  if (name === 'write' || name === 'edit') return typeof args.file_path === 'string' ? [args.file_path] : []
+  if (name === 'apply_patch') {
+    const input = String(args.input || '')
+    const out = []
+    for (const m of input.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)) out.push(m[1].trim())
+    return out
+  }
+  return []
+}
+
+/** Snapshot the pre-edit content of every file this tool call will touch. */
+function capturePreimages(exec) {
+  const session = exec?.agent?.session
+  if (!session) return
+  const paths = pathsOf(exec)
+  if (paths.length === 0) return
+  const records = readRecords(session.id)
+  const atSeq = Number(session.seq)
+  const cwd = session.header?.cwd || process.cwd()
+  let changed = false
+  for (const raw of paths) {
+    const file = isAbsolute(raw) ? raw : resolve(cwd, raw)
+    if (records.some(r => r.atSeq === atSeq && r.path === file)) continue
+    try {
+      const size = existsSync(file) ? statSync(file).size : -1
+      if (size > MAX_PREIMAGE_BYTES) continue
+      const existed = size >= 0
+      const base64 = existed ? readFileSync(file).toString('base64') : null
+      records.push({ atSeq, path: file, existed, base64 })
+      changed = true
+    } catch { /* unreadable: skip */ }
+  }
+  if (changed) writeRecords(session.id, records)
+}
+
+/** Restore the files the agent changed from `seq` onward (earliest pre-image wins). */
+function restorePreimages(session, seq) {
+  const records = readRecords(session.id)
+  const cut = records.filter(r => r.atSeq > seq)
+  if (cut.length === 0) return 0
+  const earliest = new Map()
+  for (const r of cut.sort((a, b) => a.atSeq - b.atSeq)) if (!earliest.has(r.path)) earliest.set(r.path, r)
+  let restored = 0
+  for (const [file, r] of earliest) {
+    try {
+      if (r.existed) {
+        mkdirSync(dirname(file), { recursive: true })
+        writeFileSync(file, Buffer.from(r.base64 || '', 'base64'))
+      } else {
+        rmSync(file, { force: true })
+      }
+      restored++
+    } catch { /* best effort */ }
+  }
+  writeRecords(session.id, records.filter(r => r.atSeq <= seq))
+  return restored
+}
+
+/** A short plain-text rendering of a message's content blocks. */
+function textOf(content) {
+  if (!Array.isArray(content)) return ''
+  return content.filter(block => block && block.type === 'text').map(block => block.text || '').join('\n')
+}
+
+function send(res, code, payload) {
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(payload))
+}
+
+async function readBody(req) {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const raw = Buffer.concat(chunks).toString('utf8')
+  return raw === '' ? {} : JSON.parse(raw)
+}

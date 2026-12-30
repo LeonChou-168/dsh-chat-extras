@@ -1,0 +1,119 @@
+        // File selection stays local to this edit until Send. No native composer
+        // state, upload queue, or draft is borrowed from either conversation.
+        function editFile(file) {
+          const type=/^image\/(png|jpeg|gif|webp)$/.test(file.type)?'image':'file'
+          return {type,file,attachment:{name:file.name,bytes:file.size}}
+        }
+        function useEditIntake(box,field,sessionId,submitting,t,setError,initial) {
+          const [added,setAdded]=React.useState(()=>initial||[])
+          const picker=React.useRef(null),rail=React.useRef(null)
+          const controller=React.useRef(null)
+          const [progress,setProgress]=React.useState('')
+          const refocus=React.useCallback(()=>field.current?.focus({preventScroll:true}),[field])
+          const add=React.useCallback(files=>{
+            if(submitting.current || !files.length) return
+            const items=files.map(file=>({key:'local-'+crypto.randomUUID(),part:editFile(file)}))
+            setAdded(prev=>prev.concat(items));setError('');refocus()
+          },[refocus,submitting,setError])
+          React.useLayoutEffect(()=>{
+            if(added.length && rail.current) rail.current.scrollLeft=rail.current.scrollWidth
+          },[added])
+          React.useEffect(()=>()=>controller.current?.abort(),[])
+          React.useEffect(()=>{
+            const editor=box.current
+            const transfer=e=>e.clipboardData||e.dataTransfer
+            const filesOnly=dt=>dt && (dt.types.includes('Files') || dt.types.includes('application/x-dsh-file') || dt.files.length)
+            const clear=()=>editor.removeAttribute('data-drop')
+            function leave(e) { if(!editor.contains(e.relatedTarget)) clear() }
+            function intake(e) {
+              const dt=transfer(e)
+              if(!filesOnly(dt)) return // keep native text selection, text paste and IME
+              e.preventDefault();e.stopPropagation()
+              if(e.type==='dragenter'||e.type==='dragover') {
+                dt.dropEffect=submitting.current?'none':'copy'
+                if(!submitting.current) editor.setAttribute('data-drop','')
+                return
+              }
+              clear()
+              if(submitting.current) return
+              const items=Array.from(dt.items||[]).filter(item=>item.kind==='file')
+              if(items.some(item=>item.webkitGetAsEntry?.()?.isDirectory)) {setError(t('directory'));return}
+              const image=dt.types.includes('application/x-dsh-file') ? ctx.get('fileDrag')?.read(dt) : null
+              const files=image?[image]:dt.files.length?Array.from(dt.files):items.map(i=>i.getAsFile()).filter(Boolean)
+              if(files.length) add(files)
+              else setError(t('fileUnavailable'))
+            }
+            // The native drop mask is started by document-level dragenter,
+            // often before the pointer reaches the edit. Leave ordinary drop
+            // and paste outside this box entirely with DSH.
+            function enter(e) {
+              if(e.target.closest?.('.ce-edit')) return
+              if(!filesOnly(e.dataTransfer) || !editor.getClientRects().length || editor.contains(e.target)) return
+              if(e.target===document.body || e.target===document.documentElement || editor.closest('[data-conversation-content]')?.contains(e.target)) {
+                if(!e.target.closest?.('[data-composer-card]')) {e.preventDefault();e.stopPropagation()}
+              }
+            }
+            const types=['dragenter','dragover','drop','paste']
+            for(const name of types) editor.addEventListener(name,intake,true)
+            editor.addEventListener('dragleave',leave,true)
+            window.addEventListener('dragenter',enter,true)
+            window.addEventListener('dragend',clear,true)
+            window.addEventListener('drop',clear,true)
+            return ()=>{
+              for(const name of types) editor.removeEventListener(name,intake,true)
+              editor.removeEventListener('dragleave',leave,true)
+              window.removeEventListener('dragenter',enter,true)
+              window.removeEventListener('dragend',clear,true)
+              window.removeEventListener('drop',clear,true)
+            }
+          },[add,box,submitting,t,setError])
+          async function upload() {
+            if(!added.length) return []
+            const task=new AbortController(), receipts=[]
+            controller.current=task
+            const uploads=ctx.get('fileUpload')
+            try {
+              for(const {part} of added) {
+                const file=part.file
+                setProgress(t('uploading')+' '+(receipts.length+1)+'/'+added.length)
+                const response=part.type==='image'
+                  ? await uploads.uploadImage(sessionId,file,file.type,file.name||undefined,task.signal)
+                  : await uploads.upload(sessionId,file,file.name||undefined,task.signal)
+                task.signal.throwIfAborted()
+                if(!response.ok || !response.value?.receiptId) {setError(file.name+' · '+(response.error?.message||t('uploadFailed')));return null}
+                receipts.push(response.value.receiptId)
+              }
+              return receipts
+            } catch {
+              if(!task.signal.aborted) setError(t('uploadFailed'))
+              return null
+            } finally {controller.current=null;setProgress('')}
+          }
+          function remove(key) {
+            setAdded(prev=>prev.filter(x=>x.key!==key));setError('');refocus()
+          }
+          return {added,setAdded,add,remove,picker,rail,progress,upload,abort:()=>controller.current?.abort(),refocus}
+        }
+
+        function EditAttachment({part,sessionId,remove,busy,t}) {
+          const a=part.attachment, image=part.type==='image', name=a.name || t('image')
+          const [url,setUrl]=React.useState(()=>image && !part.file ? ctx.uiConversation.peekImageUrl?.(sessionId,a) : null)
+          React.useEffect(()=>{
+            if(!image) return
+            if(part.file) {
+              const src=URL.createObjectURL(part.file)
+              setUrl(src)
+              return ()=>URL.revokeObjectURL(src)
+            }
+            const cached=ctx.uiConversation.peekImageUrl?.(sessionId,a)
+            if(cached) {setUrl(cached);return}
+            let live=true
+            ctx.uiConversation.imageUrl(sessionId,a).then(src=>{if(live)setUrl(src)}).catch(()=>{})
+            return ()=>{live=false}
+          },[image,sessionId,a,part.file])
+          const meta=[image && a.width?`${a.width} × ${a.height}`:fileExtension(name).toUpperCase().slice(0,8),fileSizeText(a.bytes)].filter(Boolean).join(' · ')
+          return h('div',{className:'ce-attachment','data-kind':part.type,title:name+' · '+meta},
+            image && url ? h('img',{src:url,alt:name,draggable:false}) : h(React.Fragment,null,
+              h(FileTypeIcon,{path:name,size:26}),h('span',null,h('b',null,name),h('small',null,meta))),
+            h('button',{type:'button',disabled:busy,'aria-label':t('remove')+' '+name,onClick:remove},icon('x',12)))
+        }

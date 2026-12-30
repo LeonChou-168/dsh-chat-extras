@@ -1,0 +1,173 @@
+        // Store only stable node identity and offsets. No transcript copies in storage.
+        // New entries are memory-only after host acknowledgement. Batch reads
+        // as an old conversation mounts and serialize changes per key.
+        const positions=new Map(), queued=new Map(), writes=new Map(), hydrated=new Set()
+        const owners=new Map(),retiring=new Map()
+        let indexWarned=false
+        function fingerprint(s) {
+          let hash=0
+          for(let i=0;i<s.length;i++) hash=(Math.imul(31,hash)+s.charCodeAt(i))>>>0
+          return hash
+        }
+        function cachePosition(key,value) {
+          positions.set(key,value)
+        }
+        async function indexRequest(body) {
+          const response=await fetch('/chat-extras/api/positions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),keepalive:!!body.key && JSON.stringify(body).length<12000 && writes.size<4})
+          if(!response.ok) throw Error('position index unavailable')
+          return response.json()
+        }
+        function clearLocal(key) {
+          for(const area of ['localStorage','sessionStorage']){
+            try{window[area].removeItem(key)}catch{}
+          }
+        }
+        function persist(key,value) {
+          const owner=owners.get(key)
+          hydrated.add(key)
+          const job=(writes.get(key)||Promise.resolve()).then(()=>indexRequest({key,value,owner})).then(()=>{
+            if(positions.get(key)===value)clearLocal(key)
+            return true
+          }).catch(()=>{
+            if(positions.get(key)===value)try{localStorage.setItem(key,JSON.stringify(value))}catch{}
+            hydrated.delete(key)
+            if(!indexWarned) {indexWarned=true;if(!flash) announce({label:document.documentElement.lang.startsWith('en')?en.offlineIndex:zh.offlineIndex})}
+          }).finally(()=>{if(writes.get(key)===job) writes.delete(key)})
+          writes.set(key,job)
+          return job
+        }
+        function hydrate(keys,owner) {
+          return Promise.all(keys.map(key=>{
+            if(owner)owners.set(key,owner)
+            if(hydrated.has(key)) return
+            if(!queued.size) queueMicrotask(readBatch)
+            return new Promise(done=>{
+              if(!queued.has(key)) queued.set(key,[])
+              queued.get(key).push(done)
+            })
+          }))
+        }
+        async function readBatch() {
+          const batch=new Map([...queued].slice(0,128)), keys=[...batch.keys()]
+          keys.forEach(k=>queued.delete(k))
+          if(queued.size) queueMicrotask(readBatch)
+          try {
+            const {values}=await indexRequest({keys,owners:keys.map(k=>owners.get(k))})
+            values.forEach((v,i)=>{
+              const key=keys[i]
+              if(hydrated.has(key) || writes.has(key)) return
+              hydrated.add(key)
+              const local=readPosition(key)
+              if(v!=null) cachePosition(key,v)
+              // Missing server entries may have been collected. Never republish
+              // a stale browser copy. Legacy browser-only anchors remain readable.
+              else if(local!=null) positions.set(key,local)
+            })
+          } catch {} finally {for(const list of batch.values()) list.forEach(done=>done())}
+        }
+
+        function storePosition(key,value,owner) {
+          if(owner)owners.set(key,owner)
+          clearTimeout(retiring.get(key));retiring.delete(key)
+          cachePosition(key,value)
+          return persist(key,value)
+        }
+        function retireDraft(owner,id) {
+          const key='dsh.note.'+id, value=readPosition(key)
+          if(!value||owners.get(key)!==owner)return
+          clearTimeout(retiring.get(key))
+          const timer=setTimeout(async()=>{
+            retiring.delete(key)
+            await writes.get(key)
+            const unused=()=>{
+              const input=inputFor(owner)
+              return input?.draftSnapshot && input.state.getSnapshot().phase==='plain'
+                && !notes(input.draftSnapshot).some(r=>r.id===id) && positions.get(key)===value
+            }
+            try{
+              if(!unused())return
+              const result=await indexRequest({key,owner,value,retire:true})
+              if(!result.dropped)return
+              if(!unused()){
+                if(positions.get(key)===value)await persist(key,value)
+                return
+              }
+              clearLocal(key);positions.delete(key);owners.delete(key);hydrated.delete(key)
+            }catch{} // Missing draft state is not evidence of deletion.
+          },10000)
+          retiring.set(key,timer)
+        }
+        ctx.effect(()=>()=>{retiring.forEach(clearTimeout);retiring.clear()},'chat-extras: release position timers')
+        function readPosition(key) {
+          if(positions.has(key)) return positions.get(key)
+          for(const area of ['localStorage','sessionStorage']) {
+            try {
+              const saved=JSON.parse(window[area].getItem(key))
+              if(saved!=null) {positions.set(key,saved);return saved}
+            } catch {}
+          }
+          return null
+        }
+        function remember(id,anchor,owner) {
+          if(!anchor || !id || id==='0') return
+          storePosition('dsh.note.'+id,anchor,owner)
+        }
+        function anchorOf(id) {
+          if(!id || id==='0') return null
+          return readPosition('dsh.note.'+id)
+        }
+        function capture() {
+          const selection = window.getSelection()
+          if (!selection?.rangeCount || selection.isCollapsed) return null
+          const range = selection.getRangeAt(0).cloneRange()
+          const start = range.startContainer
+          const source = (start.nodeType === 1 ? start : start.parentElement)?.closest('[data-text-interaction-source]')
+          const node = source?.closest('[data-chat-node-key]')
+          if (!node) return null
+          const prefix = document.createRange()
+          prefix.selectNodeContents(source)
+          prefix.setEnd(start, range.startOffset)
+          const from = prefix.toString().length
+          const selected=range.toString().trim(), value=source.textContent
+          let occurrence=0
+          if(selected) for(let i=value.indexOf(selected);i>=0 && i<from;i=value.indexOf(selected,i+1)) occurrence++
+          const turn=Number(node.dataset.chatTurn)
+          const sessionId=node.closest('[data-conversation-content]')?.dataset.conversationSession
+          const startEvent=ctx.sessions.binding(sessionId)?.eventSource?.getSnapshot().entries.find(e=>e.event.type==='turn/start'&&e.event.data.turn===turn)?.event
+          return { ...(turn?{turn}:{}),...(startEvent?{seq:Number(startEvent.seq)}:{}),
+            before:fingerprint(value.slice(Math.max(0,from-24),from)),after:fingerprint(value.slice(from+range.toString().length,from+range.toString().length+24)),
+            occurrence,key: node.dataset.chatNodeKey, part: node.dataset.chatGroupPart, index: [...node.querySelectorAll('[data-text-interaction-source]')].indexOf(source), from, to: from + range.toString().length }
+        }
+        function locate(root, anchor, text) {
+          if (!root || !anchor) return null
+          const node = [...root.querySelectorAll(`[data-chat-node-key="${CSS.escape(anchor.key)}"]`)].find(el => el.dataset.chatGroupPart === anchor.part)
+          const source = node?.querySelectorAll('[data-text-interaction-source]')[anchor.index]
+          if (!source || !source.getClientRects().length) return null
+          return rangeAt(source,anchor.from,anchor.to,text)
+        }
+        function rangeAt(source,from,to,text) {
+          const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT)
+          const range = document.createRange()
+          let offset = 0, started = false, item
+          while ((item = walker.nextNode())) {
+            const end = offset + item.length
+            if (!started && from < end) {
+              range.setStart(item, from - offset)
+              started = true
+            }
+            if (started && to <= end) {
+              range.setEnd(item, to - offset)
+              // Never fall back to the first occurrence of a repeated sentence.
+              const clean = s => s.replace(/\s/g, '')
+              return clean(range.toString()) === clean(text) ? range : null
+            }
+            offset = end
+          }
+          return null
+        }
+        function bounds(root) {
+          if (!root) return { left: 0, right: innerWidth, top: 0, bottom: innerHeight }
+          const box = (root.querySelector('[data-conversation-scroll]') || root).getBoundingClientRect()
+          const composer = root.querySelector('[data-composer-card]')?.getBoundingClientRect()
+          return { left: Math.max(0, box.left), right: Math.min(innerWidth, box.right), top: Math.max(0, box.top), bottom: Math.min(innerHeight, box.bottom, composer?.top || Infinity) }
+        }

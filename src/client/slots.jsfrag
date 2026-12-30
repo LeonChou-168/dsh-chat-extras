@@ -1,0 +1,10 @@
+        for(const [name,id,view] of [
+          ['conversation.chat.selection-actions','chat-extras-selection',SelectionActions],
+          ['conversation.chat.user-actions','chat-extras-edit',EditAction],
+          ['shell.overlay','chat-extras-comment',AnnotationComposer],
+          ['conversation.input.overlay','chat-extras-notes',AnnotationList],
+          ['conversation.input.left','chat-extras-new-side',SideNewButton],
+        ]) ctx.effect(()=>ctx.slots.inject(name,()=>ctx.slots.register({name,id,locale:NS,order:20},view)),id)
+        ctx.effect(()=>{
+          const css=document.createElement('style')
+          css.textContent=`

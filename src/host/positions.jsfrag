@@ -1,0 +1,150 @@
+import { readFile, readdir } from "node:fs/promises"
+// Plugin-private sidecar. Only coordinates, origin and review flags go here.
+// A missing/corrupt index never prevents a chat from opening.
+function indexFile(key) {
+  if(typeof key!=='string'||key.length>768||!/^dsh\.(?:note|sent-notes|review)\.[\w.:-]+$/.test(key)) throw Error('invalid index key')
+  const digest=createHash('sha256').update(key).digest('hex')
+  return join(dirname(storeDir()),'positions',digest.slice(0,2),digest+'.json')
+}
+function validatePosition(key,data) {
+  if(typeof key!=='string') return false
+  const id=v=>typeof v==='string' && /^[\w.:-]{1,768}$/.test(v)
+  const uint=v=>Number.isSafeInteger(v)&&v>=0
+  const anchor=a=>a && typeof a.key==='string' && a.key.length<=1024 && uint(a.index) &&
+    uint(a.from)&&uint(a.to)&&a.to>a.from && (!a.sourceId||id(a.sourceId)) &&
+    Object.keys(a).every(k=>['key','part','index','from','to','occurrence','sourceId','seq','turn','before','after'].includes(k)) &&
+    Object.values(a).every(v=>uint(v)||typeof v==='string'&&v.length<=1024)
+  if(key.startsWith('dsh.review.')) return typeof data==='boolean'
+  if(key.startsWith('dsh.note.')) return anchor(data)
+  return Array.isArray(data) && data.every(r=>r && id(r.id) && (!r.sourceId||id(r.sourceId)) &&
+    ['main','side','forward','back'].includes(r.route) && (!r.anchor||anchor(r.anchor)) &&
+    Object.keys(r).every(k=>['id','route','sourceId','anchor'].includes(k)))
+}
+function storeIndex(key,data) {
+  const file=indexFile(key)
+  if(!validatePosition(key,data)) throw Error('invalid position')
+  mkdirSync(dirname(file),{recursive:true,mode:0o700})
+  const temp=file+'.'+randomUUID()
+  try {
+    writeFileSync(temp,JSON.stringify(data),{mode:0o600,flag:'wx'})
+    renameSync(temp,file)
+  } finally {rmSync(temp,{force:true})}
+}
+function getIndex(key) {
+  const file=indexFile(key)
+  try {
+    const data=JSON.parse(readFileSync(file,'utf8'))
+    if(validatePosition(key,data)) return data
+  } catch {}
+  return null
+}
+
+// v2: one file per owning session, not per source. Cross-chat sent notes
+// contain their own anchor, so removing an origin cannot orphan a live copy.
+// Unknown legacy hashes have no provable owner. Read but never sweep them.
+function ownerFile(owner){
+  if(typeof owner!=='string'||!/^[-\w.:]{1,256}$/.test(owner))throw Error('invalid position owner')
+  return join(dirname(storeDir()),'positions','sessions',createHash('sha256').update(owner).digest('hex')+'.json')
+}
+function readBucket(owner){
+  const file=ownerFile(owner)
+  try{
+    const b=JSON.parse(readFileSync(file,'utf8'))
+    if(b.schema!==2||b.owner!==owner||!b.entries||typeof b.entries!=='object'||Array.isArray(b.entries))throw Error('Unreadable position group')
+    return b
+  }catch(e){
+    if(e.code!=='ENOENT')throw e
+    return {schema:2,owner,entries:{}}
+  }
+}
+function writeBucket(b){
+  const file=ownerFile(b.owner)
+  if(!Object.keys(b.entries).length){rmSync(file,{force:true});return}
+  mkdirSync(dirname(file),{recursive:true,mode:0o700})
+  const temp=file+'.'+randomUUID()
+  try{
+    writeFileSync(temp,JSON.stringify(b),{mode:0o600,flag:'wx'})
+    renameSync(temp,file)
+  }finally{rmSync(temp,{force:true})}
+}
+function positionMatches(key,owner){
+  return typeof key==='string' && key.length<=768 && /^dsh\.(?:note|sent-notes|review)\.[\w.:-]+$/.test(key)
+    && (key.startsWith('dsh.note.')||key.startsWith('dsh.sent-notes.'+owner+'.')||key.startsWith('dsh.review.'+owner+'.'))
+}
+function putPosition(owner,key,value){
+  if(!owner)return storeIndex(key,value)
+  if(!positionMatches(key,owner)||!validatePosition(key,value))throw Error('invalid position')
+  const b=readBucket(owner)
+  b.entries[key]=value
+  delete b.missingSince
+  writeBucket(b)
+}
+function readPositions(keys,owners){
+  const groups=new Map()
+  return keys.map((k,i)=>{
+    const owner=owners?.[i]
+    if(owner && positionMatches(k,owner)){
+      if(!groups.has(owner)){
+        try{groups.set(owner,readBucket(owner))}catch{groups.set(owner,null)}
+      }
+      const v=groups.get(owner)?.entries[k]
+      if(v!=null && validatePosition(k,v))return v
+    }
+    return getIndex(k)
+  })
+}
+function dropPosition(owner,key,expected){
+  if(!positionMatches(key,owner))return false
+  const b=readBucket(owner)
+  if(!Object.hasOwn(b.entries,key)||JSON.stringify(b.entries[key])!==JSON.stringify(expected))return false
+  // A sent copy with no embedded anchor can still depend on this draft key.
+  if(key.startsWith('dsh.note.')){
+    const id=key.slice('dsh.note.'.length)
+    if(Object.values(b.entries).some(v=>Array.isArray(v)&&v.some(r=>r.id===id&&!r.anchor)))return false
+  }
+  delete b.entries[key]
+  writeBucket(b)
+  return true
+}
+const orphanDelay=7*86400000
+async function sweepPositions(ctx,now=Date.now(),stopped=()=>false){
+  const storage=ctx.get('sessionPersistence'), live=ctx.get('sessions')
+  if(!storage?.stat||!storage.list||!live?.get)return
+  const dir=join(dirname(storeDir()),'positions','sessions')
+  if(!existsSync(dir))return
+  const stored=await storage.list()
+  if(!Array.isArray(stored)||stored.some(r=>!r.header?.id))return
+  const retained=new Set(stored.map(r=>r.header.id))
+  const files=await readdir(dir)
+  for(const name of files) {
+    if(stopped()||storage!==ctx.get('sessionPersistence'))return
+    if(!/^[a-f\d]{64}\.json$/.test(name))continue
+    try{
+      const file=join(dir,name),raw=await readFile(file,'utf8'),b=JSON.parse(raw),owner=b.owner
+      if(ownerFile(owner)!==file||b.schema!==2||!b.entries||!Object.entries(b.entries).every(([k,v])=>positionMatches(k,owner)&&validatePosition(k,v)))continue
+      // Never infer deletion from an archive, a hidden list item, or session/disposed.
+      // Require positive persistence evidence before starting a missing interval.
+      if(retained.has(owner)){
+        if(b.persisted && !b.missingSince)continue
+        b.persisted=true;delete b.missingSince
+      }else if(!b.persisted || live.get(owner) || await storage.stat(owner)!==undefined){
+        if(!b.missingSince)continue
+        delete b.missingSince
+      }else if(!Number.isSafeInteger(b.missingSince))b.missingSince=now
+      else if(now-b.missingSince>=orphanDelay && !live.get(owner))b.entries={}
+      else continue
+      // No await between revalidation and the atomic mutation.
+      if(stopped()||storage!==ctx.get('sessionPersistence')||readFileSync(file,'utf8')!==raw)continue
+      writeBucket(b)
+    }catch{ /* Ambiguous ownership, unavailable store or corrupt file: keep. */ }
+  }
+}
+function scheduleSweep(ctx){
+  let stopped=false,timer
+  async function run(){
+    try{await sweepPositions(ctx,Date.now(),()=>stopped)}catch{}
+    if(!stopped){timer=setTimeout(run,6*3600000);timer.unref?.()}
+  }
+  timer=setTimeout(run,60000);timer.unref?.()
+  return ()=>{stopped=true;clearTimeout(timer)}
+}

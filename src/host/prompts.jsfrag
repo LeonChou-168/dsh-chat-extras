@@ -1,0 +1,140 @@
+// Only a real, turn-opening prompt may replace a whole turn. Never edit
+// inherited history or injected context. Only the requested message exposes
+// its durable attachment descriptors, never file bytes or other message parts.
+function supportedPart(part) {
+  if(part?.type==='text') return typeof part.text==='string'
+  return (part?.type==='file'||part?.type==='image') && typeof part.attachment?.attachmentId==='string'
+}
+function rebuildContent(original, body, additions=[]) {
+  // The client can edit text and discard existing indexes, not supply new
+  // attachment IDs, move files across sessions, or reorder the original parts.
+  const count=original.filter(p=>p.type==='text').length
+  const values=body.texts ?? (original.length===1 && count===1 ? [body.text] : null)
+  const removed=body.removed ?? []
+  if(!Array.isArray(values)||values.length!==Math.max(1,count)||values.some(v=>typeof v!=='string') ||
+     !Array.isArray(removed)||removed.some(i=>!Number.isSafeInteger(i)||!original[i]||original[i].type==='text')) return null
+  const result=[]
+  let at=0
+  for(const [i,part] of original.entries()) {
+    if(part.type==='text') {
+      const text=values[at++]
+      if(text) result.push({...part,text})
+    } else if(!removed.includes(i)) result.push(part)
+  }
+  if(count===0 && values[0]) result.push({type:'text',text:values[0]})
+  // Additional parts come only from the host's session-bound upload service.
+  // Keep original blocks in place and append to the end of the attachment rail.
+  const position=result.findLastIndex(p=>p.type!=='text')+1
+  result.splice(position,0,...additions)
+  return result.some(p=>p.type!=='text'||p.text.trim()) ? result : null
+}
+// DSH events are immutable, contiguous and append-only within a Session instance.
+// Never cache the event log, text or file contents. A new instance starts cold.
+const ledgers=new WeakMap()
+function scanEvent(session,index,e) {
+  const s=index.state, seq=Number(e.seq)
+  if(seq!==index.next) throw Error('Incomplete session log')
+  index.next++
+  if(e.type==='turn/start') {
+    s.turn=s.last=e.data.turn;s.first=true;s.edge=null
+  } else if(e.type==='turn/end') {
+    if(s.opening)s.opening.outcome=e.data.reason?.kind
+    s.turn=0;s.first=false;s.edge=s.opening=null
+  } else if(e.type==='developer/message' && e.surfaceOp?.op==='replace' &&
+    session.isOwnSeq(seq) && e.data.turn===s.turn && e.data.message?.source?.kind==='chat-extras-edit') {
+    const {from,through,nextId,operationId,requestHash}=e.data.message.source
+    s.edge={from,through,nextId,operationId,requestHash,start:Number(e.surfaceOp.startSeq)}
+  } else if(e.type==='user/message' && e.data.source?.kind==='user') {
+    const first=s.first
+    s.first=false
+    if(e.surfaceOp!=='append')return
+    const {id,content}=e.data
+    const editable=first && s.turn>0 && session.isOwnSeq(seq) && content.every(supportedPart)
+    const row={seq,messageId:id,turn:s.turn,editable,depth:0}
+    index.rows.set(seq,row)
+    if(first)s.opening=row
+    const edge=s.edge,prev=edge && index.rows.get(edge.start)
+    if(editable && prev?.editable && prev.seq<seq && prev.turn===edge.from && (!edge.nextId||edge.nextId===id)){
+      row.parent=prev;row.depth=prev.depth+1
+      if(edge.operationId && edge.nextId===id)index.receipts.set(edge.operationId,{
+        hash:edge.requestHash,original:prev.messageId,
+        result:{ok:true,sessionId:session.id,messageId:id,from:edge.from,through:edge.through}
+      })
+    }
+  }
+}
+async function ledgerFor(session) {
+  // Join concurrent readers (including adjacent-version prefetch) rather than
+  // racing two folds over the same tail. Never publish a partial fold.
+  for(;;) {
+    const end=Number(session.seq)
+    let index=ledgers.get(session)
+    if(index?.loading){await index.loading;continue}
+    if(!index || end<index.next || index.prefix!==session.inheritedEventCount){
+      index={prefix:session.inheritedEventCount,next:0,rows:new Map(),receipts:new Map(),state:{turn:0,last:0}}
+      ledgers.set(session,index)
+    }
+    if(index.next===end)return index
+    index.loading=(async()=>{
+      while(index.next<end){
+        const stop=Math.min(end,index.next+1024)
+        const events=await session.readEvents(index.next,stop)
+        for(const e of events)scanEvent(session,index,e)
+        if(index.next!==stop)throw Error('Incomplete session log')
+      }
+    })()
+    try{await index.loading}
+    catch(e){ledgers.delete(session);throw e}
+    finally{index.loading=null}
+    if(index.next===Number(session.seq))return index
+  }
+}
+function priorAt(row,offset) {
+  if(!Number.isSafeInteger(offset)||offset<0||offset>=row.depth)return
+  for(let i=0;i<=offset;i++)row=row.parent
+  return row
+}
+function visibleRows(session,index) {
+  // Re-evaluate surface membership after a rewind, compression, or replacement.
+  const nodes=session.surface.nodes
+  const visible=[]
+  for(const n of nodes){
+    const row=index.rows.get(Number(n))
+    if(row)visible.push(row)
+  }
+  return visible
+}
+async function promptParts(session,row) {
+  const [event]=await session.readEvents(row.seq,row.seq+1)
+  if(event?.type!=='user/message'||event.data.id!==row.messageId||Number(event.seq)!==row.seq){
+    ledgers.delete(session);throw Error('Stale message index')
+  }
+  return event.data.content
+}
+async function readPrompts(session, requestedId, offset=null) {
+  const index=await ledgerFor(session),revision=index.next
+  const visible=visibleRows(session,index)
+  if(!requestedId){
+    // The separate rewind picker requires the original text, not edit history.
+    const candidates=[]
+    for(const row of visible.reverse()){
+      const text=textOf(await promptParts(session,row))
+      if(text.trim())candidates.push({seq:row.seq,messageId:row.messageId,turn:row.turn,text,title:text.trim().split('\n')[0].slice(0,80)})
+    }
+    return {candidates,revision}
+  }
+  const at=visible.findIndex(r=>r.messageId===requestedId)
+  if(at<0)return {candidates:[],revision}
+  const row=visible[at]
+  if(!row.editable)return {candidates:[{messageId:requestedId,editable:false}],revision}
+  const chosen=offset===null?row:priorAt(row,offset)
+  if(!chosen)return {candidates:[],revision}
+  const parts=await promptParts(session,chosen)
+  if(session.seq!==revision)return {candidates:[],revision}
+  if(offset!==null)return {revision,candidates:[{messageId:chosen.messageId,parts}]}
+  const later=new Set()
+  for(let i=at+1;i<visible.length;i++)if(visible[i].turn>row.turn)later.add(visible[i].turn)
+  const item={messageId:row.messageId,seq:row.seq,turn:row.turn,editable:true,parts,
+    historyCount:row.depth,impactCount:later.size,outcome:row.outcome,lastTurn:index.state.last}
+  return {candidates:[item],revision}
+}

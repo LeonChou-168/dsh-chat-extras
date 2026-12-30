@@ -4,20 +4,21 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildLegacy, targets } from './build-legacy.mjs'
+
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const manifest = JSON.parse(await readFile(join(root,'package.json'),'utf8'))
 const {name,version} = manifest
-export const tag = version.match(/^\d+\.\d+\.\d+-(demo\.\d+)$/)?.[1]
-assert.ok(tag, 'Expected a demo prerelease version')
+export const targets = JSON.parse(await readFile(join(root,'compatibility.json'),'utf8'))
+assert.deepEqual(Object.keys(targets), ['standard'])
+assert.match(version,/^\d+\.\d+\.\d+$/)
+export const tag = 'v'+version
 assert.equal(name,'dsh-chat-extras')
 assert.equal(manifest.engines.dsh,targets.standard.dsh)
 
 export function assetName(id, format) {
   assert.ok(Object.hasOwn(targets,id))
-  const suffix = id === 'standard' ? id : 'dsh-' + id
-  return [name,tag,suffix].join('-') + '.' + format
+  return [name,tag].join('-') + '.' + format
 }
 
 function run(cwd, command, args) {
@@ -26,7 +27,7 @@ function run(cwd, command, args) {
 
 async function pack(id, working, output) {
   const target = targets[id]
-  const project = id === 'standard' ? root : await buildLegacy(id,working)
+  const project = root
   const temp = await mkdtemp(join(working,'pack-'))
   const [info] = JSON.parse(run(project,'npm',['pack','--ignore-scripts','--json','--pack-destination',temp]))
   const tgz = assetName(id,'tgz')
@@ -42,7 +43,7 @@ async function pack(id, working, output) {
   assert.equal(pkg.peerDependencies['@deepseek-ai/dsh'],target.dsh)
   assert.equal(pkg.private,true)
   const files = info.files.map(file=>file.path).sort()
-  for (const item of ['index.js','client.js','package.json','cordis.patch.yml','icon.svg','locale/en.json','locale/zh.json','docs/LUCIDE-LICENSE.txt']) {
+  for (const item of ['index.js','client.js','package.json','cordis.patch.yml','icon.svg','locale/en.json','locale/zh.json','docs/LUCIDE-LICENSE.txt','build.mjs','src/parts.json','sidechat.js','src/host/operations.jsfrag']) {
     assert.ok(files.includes(item), 'Missing '+item)
   }
   assert.equal(files.includes('sidechat.js'),target.editing)
@@ -52,6 +53,7 @@ async function pack(id, working, output) {
     assert.deepEqual(await readFile(join(folder,file)),await readFile(join(project,file)),file)
     if (file.endsWith('.js')) run(folder,process.execPath,['--check',file])
   }
+  run(folder,process.execPath,['build.mjs','--check'])
   run(temp,'zip',['-q','-X',join(output,zip),...files.map(file=>name+'/'+file)])
   const unpacked = join(temp,'unpacked')
   run(temp,'unzip',['-q',join(output,zip),'-d',unpacked])
@@ -61,29 +63,22 @@ async function pack(id, working, output) {
   return {id,...target,zip,tgz}
 }
 
-function releaseNotes(packages) {
+function releaseNotes([item]) {
   const base = manifest.homepage.split('#')[0]+'/releases/download/'+tag+'/'
-  const lines = [
-    '按 DSH 完整版本选择一行。普通用户下载 ZIP，解压后在插件管理中选择包含 `package.json` 的目录。同一配置只安装一份「对话增强」。',
-    '',
-    '| DSH 版本 | 安装包 | 侧聊 | 注释 | 原位编辑 |',
-    '| --- | --- | --- | --- | --- |',
-  ]
-  for (const item of packages) {
-    const sidebar = item.sidechat === 'official' ? '官方' : '内置适配'
-    const annotations = item.annotations === 'structured' ? '分组与定位' : 'Markdown'
-    lines.push('| `'+item.dsh+'` | [ZIP]('+base+item.zip+') · [TGZ]('+base+item.tgz+') | '+sidebar+' | '+annotations+' | '+(item.editing?'支持':'关闭')+' |')
-  }
-  lines.push('',
-    '本次预览版将标准包和三个旧版实验包统一发行。隔离 Web 配置下使用模拟会话验证的版本为 '+packages.map(item=>'`'+item.tested+'`').join('、')+'。',
-    '',
-    '- 官方侧聊缺失时，支持它的两个包会在首次启用时通过 DSH 联网补装。其余两包复用原生右侧栏，只提供客户端功能。',
-    '- 原位重发会在当前会话替换本轮及后续对话，已执行的文件操作会保留。',
-    '- `compatibility.json` 列出宿主范围和功能，`SHA256SUMS` 用于校验下载文件。')
-  return lines.join('\n')+'\n'
+  return [
+    '首个正式版。下载 [ZIP 安装包]('+base+item.zip+')，解压后在 DSH 插件管理中选择包含 package.json 的目录进行本地安装。也提供 [TGZ]('+base+item.tgz+') 和 SHA256SUMS。','',
+    '### 对话增强 '+tag,
+    '- 原位编辑：点时钟切换历史提问，正文、注释与附件的修改分别保留。重发仍在原会话中进行。',
+    '- 注释审阅：定位原文、重新划选、撤销删除，或把未解决项带入下一轮草稿。',
+    '- 独立侧聊：同一主聊复用一个侧聊，选文可双向传递。首次启用会通过 DSH 补装缺少的官方侧栏对话。',
+    '- 可靠性：提交回执丢失时先核对，不自动重发；历史按需读取，注释索引按会话管理。','',
+    '**重发会替换当前提问及后续对话，不会回退文件或工具操作。** 旧提问可从时钟查看，历史事件保留。','',
+    '宿主要求：DSH '+item.dsh+'，在 '+item.tested+' Web 隔离环境下使用模拟回答验证。本版只提供标准包，不发布 npm。',
+  ].join('\n')+'\n'
 }
 
 async function buildRelease() {
+  run(root,process.execPath,['build.mjs','--check'])
   const destination = join(root,'dist')
   await mkdir(destination,{recursive:true})
   const working = await mkdtemp(join(destination,'.build-'))

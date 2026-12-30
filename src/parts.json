@@ -1,0 +1,32 @@
+{
+  "client.js": [
+    "src/client/bootstrap.jsfrag",
+    "src/client/drafts.jsfrag",
+    "src/client/positions.jsfrag",
+    "src/client/comments.jsfrag",
+    "src/client/sidebar.jsfrag",
+    "src/client/navigation.jsfrag",
+    "src/client/selection.jsfrag",
+    "src/client/sent.jsfrag",
+    "src/client/groups.jsfrag",
+    "src/client/locator.jsfrag",
+    "src/client/markers.jsfrag",
+    "src/client/review.jsfrag",
+    "src/client/transcript.jsfrag",
+    "src/client/fields.jsfrag",
+    "src/client/attachments.jsfrag",
+    "src/client/history.jsfrag",
+    "src/client/editor.jsfrag",
+    "src/client/slots.jsfrag",
+    "src/client/theme.css",
+    "src/client/commands.jsfrag"
+  ],
+  "index.js": [
+    "src/host/rewind.jsfrag",
+    "src/host/prompts.jsfrag",
+    "src/host/operations.jsfrag",
+    "src/host/positions.jsfrag",
+    "src/host/router.jsfrag",
+    "src/host/admission.jsfrag"
+  ]
+}

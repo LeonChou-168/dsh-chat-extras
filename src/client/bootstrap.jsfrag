@@ -1,0 +1,183 @@
+/** DSH conversation extensions. Draft quotes are the source of truth for response annotations. */
+window.__ModuleLoader__.load({
+  id: 'dsh-chat-extras',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const NS = 'chatExtras'
+    const zh = {
+      sideInstalling: '正在安装「侧栏对话」，请稍后重试。',
+      sideRestart: '请重启 DSH 以加载「侧栏对话」。',
+      sideDisabled: '请在插件中启用「侧栏对话」。',
+      sideMissing: '请在插件中安装或启用官方「侧栏对话」。',
+      sideFailed: '「侧栏对话」安装失败，请检查网络后重启 DSH。',
+      checking:'正在核对提交结果…',verify:'核对',notSeen:'未查到提交记录，原对话未变。',older:'更早一版',newer:'更新一版',backToEdit:'返回',showAll:'显示全部',unknownResult:'未收到提交结果，请先核对会话。',
+      undo:'撤销',deleted:'已移除注释',changed:'草稿已变化，未覆盖新内容',reselect:'重新划选',selectAgain:'请在原会话划选新的文字',useSelection:'替换选文',returnTo:'返回刚才的位置',
+      resolve:'标为已解决',reopen:'重新打开',remaining:'仅未解决',continueNotes:'未解决项带入草稿',added:'已加入草稿',allDone:'本组已全部解决',more:'更多',expand:'展开',collapse:'收起',
+      plain:'插入主聊正文',asQuote:'引用到主聊',history:'编辑历史',loadThread:'同时引用后续对话',user:'用户',assistant:'助手',invalidRange:'请划选这条消息之前的原文',loadVersion:'载入此版本',current:'当前版本',prior:'历史版本',preview:'查看当时的对话',affected:'将替换后续 {n} 轮',draft:'继续编辑',restored:'已载入，确认发送后生效',noRevert:'载入后仍需确认发送，不撤销文件操作',failedTurn:'上次回复未完成，可在编辑历史中找回原提问',offlineIndex:'定位暂存本机，未能写入插件索引',
+      ask: '在侧边聊天中提问',
+      failed: '创建侧边对话失败',
+      annotate: '添加到对话', selected: '所选文本：', comment: '用户评论：', save: '添加到草稿',
+      busy: '暂时不能修改草稿，请稍后重试。', editNote: '编辑评论', manage: '管理注释', locate:'定位原文',notFound:'请先加载对应的原文，再点选文定位。',oneNote:'条注释', manyNotes:'条注释',
+      editMessage: '编辑消息', resend: '重发', cutHint: '发送后将替换后续对话', editFailed: '未能重发，请检查会话后重试。',
+      attach:'添加图片或文件', restartForFiles:'请完全退出并重开 DSH 后再添加附件。', uploading:'上传中', uploadFailed:'上传失败，请重试或移除附件。', directory:'请选择文件，不支持添加文件夹。', fileUnavailable:'无法读取文件，请从本机选择。', imageModel:'当前模型不支持图片，请移除图片或切换模型。',
+      image:'图片', quote:'引用', body:'输入消息…', cannotEdit: '仅能编辑当前会话中独立开轮且格式受支持的提问。',
+      newSide: '新建侧边聊天', newSideDesc: '用空白侧聊替换当前标签，旧会话保留', addSide: '添加到当前侧聊',
+      mainNotes:'主聊注释', sideNotes:'侧聊注释', clearGroup:'全部移除', fromSide: '来自侧聊', fromMain: '主对话', noMain: '主对话不可用，请返回原主对话后再试。',
+      editingBusy: '此会话正在运行、已暂停或有待处理消息，请稍后重试。', stale: '会话已更新，请关闭后重新选择消息。',
+      editHint: '在当前会话重发。此条及后续对话将从聊天和模型上下文中移除，保留原始记录，不回退文件。',
+      applyNote:'保存评论', stageNote:'应用到原消息', sendLater:'仅修改评论，需在原消息确认发送',
+      commentPlaceholder: '添加可选评论…',
+      cancel: '取消',
+      addBack: '加回主对话',
+      rewind: '撤回对话',
+      rewindDesc: '回退对话到某条消息之前',
+      rewindTitle: '撤回对话到…',
+      rewindEmpty: '当前没有可撤回的消息',
+      rewindDone: '已撤回',
+      remove: '删除',
+      removeAll: '全部移除',
+      sessions: '会话浏览器',
+      sessionsDesc: '在侧边栏浏览并打开任意会话',
+      sessionsTitle: '会话',
+      sessionsEmpty: '还没有会话',
+      sessionPin: '固定',
+      sessionUnpin: '取消固定',
+      sessionPinned: '已固定',
+    }
+    const en = {
+      sideInstalling: 'Installing Side Chat. Try again shortly.',
+      sideRestart: 'Restart DSH to load Side Chat.',
+      sideDisabled: 'Enable Side Chat in Plugins.',
+      sideMissing: 'Install or enable the official Side Chat plugin.',
+      sideFailed: 'Side Chat setup failed. Check your connection and restart DSH.',
+      checking:'Checking submission…',verify:'Check',notSeen:'No submission found. Conversation unchanged.',older:'Earlier version',newer:'Later version',backToEdit:'Back',showAll:'Show all',unknownResult:'No receipt. Check the conversation before retrying.',
+      undo:'Undo',deleted:'Annotations removed',changed:'Draft changed; kept your newer edits',reselect:'Reselect',selectAgain:'Select replacement text in the original chat',useSelection:'Replace selection',returnTo:'Return to reading position',
+      resolve:'Resolve',reopen:'Reopen',remaining:'Open only',continueNotes:'Add open to draft',added:'Added to draft',allDone:'All resolved',more:'More',expand:'Expand',collapse:'Collapse',
+      plain:'Insert text in main',asQuote:'Quote in main',history:'Edit history',loadThread:'Include later exchanges as a quote',user:'User',assistant:'Assistant',invalidRange:'Select an earlier passage',loadVersion:'Load version',current:'Current',prior:'Earlier',preview:'View prior chat',affected:'Replaces {n} later turns',draft:'Resume edit',restored:'Loaded for review. Send to apply.',noRevert:'Review before sending. File actions are not reversed.',failedTurn:'Reply interrupted. Recover the earlier prompt in edit history.',offlineIndex:'Position saved locally only',
+      ask: 'Ask in side chat',
+      failed: 'Could not open the side chat',
+      annotate: 'Add to chat', selected: 'Selected text:', comment: 'Your comment:', save: 'Add to draft',
+      busy: 'The draft is unavailable. Please try again.', editNote: 'Edit comment', manage: 'Manage annotations', locate:'Show in chat',notFound:'Load the original message, then select the text again.',oneNote:'annotation', manyNotes:'annotations',
+      editMessage: 'Edit message', resend: 'Resend', cutHint: 'Replaces subsequent turns', editFailed: 'Could not resend. Check your chat and retry.',
+      attach:'Add images or files', restartForFiles:'Restart DSH before adding attachments.', uploading:'Uploading', uploadFailed:'Upload failed. Retry or remove the attachment.', directory:'Choose files, not a folder.', fileUnavailable:'File unavailable. Choose a local file.', imageModel:'This model does not support images. Remove them or change models.',
+      image:'Image', quote:'Quote', body:'Message…', cannotEdit: 'Only supported prompts starting a turn in this chat can be edited.',
+      newSide:'New side chat', newSideDesc:'Replace the side tab with a blank chat and keep the old session', addSide:'Add to this side chat',
+      mainNotes:'Main', sideNotes:'Side', clearGroup:'Clear group', fromSide:'From side chat', fromMain:'Main chat', noMain:'Return to the original main chat and try again.',
+      editingBusy:'Finish or resume the current turn and clear the queue first.', stale:'Chat changed. Reopen the message to edit it.',
+      editHint: 'Resend in this chat. This and later turns leave the chat and model context. The event log and files are retained.',
+      applyNote:'Save comment', stageNote:'Apply to message', sendLater:'Review and send from the original message',
+      commentPlaceholder: 'Add an optional comment…',
+      cancel: 'Cancel',
+      addBack: 'Add back to main chat',
+      rewind: 'Rewind',
+      rewindDesc: 'Roll the conversation back to before a message',
+      rewindTitle: 'Rewind conversation to…',
+      rewindEmpty: 'No messages to rewind to',
+      rewindDone: 'Rewound',
+      remove: 'Remove',
+      removeAll: 'Remove all',
+      sessions: 'Sessions',
+      sessionsDesc: 'Browse and open any session from the sidebar',
+      sessionsTitle: 'Sessions',
+      sessionsEmpty: 'No sessions yet',
+      sessionPin: 'Pin',
+      sessionUnpin: 'Unpin',
+      sessionPinned: 'Pinned',
+    }
+
+    /** The resource address the official sidechat plugin uses for a child session. */
+    const sidechatAddress = id => 'dsh-resource://sidechat/session/' + encodeURIComponent(id)
+
+    return {
+      name: 'chat-extras',
+      inject: ['slots', 'locale', 'fileUpload', 'sessions', 'uiConversation', 'conversation', 'sidebarRight', 'sidebarRightTabs', 'commandUi', 'uiWorkspace', 'workspaces'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'chat-extras: dictionaries')
+
+        // ── /rewind ──────────────────────────────────────────────────────
+        let rewindState = null
+        const rewindSubs = new Set()
+        const setRewind = value => {
+          rewindState = value
+          for (const fn of rewindSubs) fn()
+        }
+        const rewindStore = {
+          subscribe: fn => { rewindSubs.add(fn); return () => rewindSubs.delete(fn) },
+          getSnapshot: () => rewindState,
+        }
+
+        async function openRewind(sessionId) {
+          try {
+            const response = await fetch('/chat-extras/api/candidates?sessionId=' + encodeURIComponent(sessionId))
+            const data = await response.json()
+            if (!data.ok) throw new Error(data.error || 'candidates failed')
+            setRewind({ sessionId, candidates: data.candidates })
+          } catch (error) {
+            console.warn('[dsh-chat-extras] rewind candidates failed', error)
+          }
+        }
+
+        async function doRewind(sessionId, seq, text) {
+          try {
+            const response = await fetch('/chat-extras/api/rewind', {
+              method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ sessionId, seq }),
+            })
+            const data = await response.json()
+            if (!data.ok) throw new Error(data.error || 'rewind failed')
+            // Claude Code's textForResubmit: put the rewound prompt back into
+            // the composer so it can be edited and re-sent.
+            try {
+              if (typeof text === 'string' && text !== '') {
+                const actx = ctx.sessions.scope(sessionId)
+                if (actx !== undefined) {
+                  const input = ctx.get('conversation').input.for(actx)
+                  input.setDraft(text)
+                  input.focus()
+                }
+              }
+            } catch (error) { console.warn('[dsh-chat-extras] rewind: setDraft failed', error) }
+            setRewind(null)
+          } catch (error) {
+            console.warn('[dsh-chat-extras] rewind failed', error)
+          }
+        }
+
+        function RewindPicker(props) {
+          const state = React.useSyncExternalStore(rewindStore.subscribe, rewindStore.getSnapshot)
+          if (state === null) return null
+          const { candidates } = state
+          if (state.picked !== undefined) {
+            return h('div', {
+              'data-chat-extras-rewind': '',
+              style: { position: 'fixed', inset: 0, zIndex: 2147483000, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+              onClick: event => { if (event.target === event.currentTarget) setRewind({ ...state, picked: undefined }) },
+              onKeyDown: event => { if (event.key === 'Escape') setRewind({ ...state, picked: undefined }) },
+            }, h('div', { style: { width: '520px', background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', borderRadius: '12px', padding: '12px', boxShadow: 'var(--dsw-shadow-lv3)' } }, [
+              h('div', { key: 't', style: { fontWeight: '600', marginBottom: '8px' } }, '确认要回退到这条消息之前吗？'),
+              h('div', { key: 'q', style: { whiteSpace: 'pre-wrap', maxHeight: '40vh', overflow: 'auto', opacity: 0.85, padding: '8px', borderRadius: '8px', background: 'var(--dsw-alias-interactive-bg-hover)' } }, state.picked.title),
+              h('div', { key: 'w', style: { opacity: 0.6, fontSize: '11px', margin: '8px 0' } }, '撤回会截断对话、把原文放回输入框，并把 agent 改过的文件恢复到当时（仅 2MiB 内、经文件工具改的；bash 改动不算）。'),
+              h('div', { key: 'b', style: { display: 'flex', gap: '8px', justifyContent: 'flex-end' } }, [
+                h('button', { key: 'c', type: 'button', onClick: () => setRewind({ ...state, picked: undefined }) }, '返回'),
+                h('button', { key: 'ok', type: 'button', 'data-chat-extras-rewind-confirm': '', onClick: () => doRewind(state.sessionId, state.picked.seq, state.picked.text) }, '撤回并编辑'),
+              ]),
+            ]))
+          }
+          return h('div', {
+            'data-chat-extras-rewind': '',
+            style: { position: 'fixed', inset: 0, zIndex: 2147483000, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+            onClick: event => { if (event.target === event.currentTarget) setRewind(null) },
+            onKeyDown: event => { if (event.key === 'Escape') setRewind(null) },
+          }, h('div', {
+            style: { width: '520px', maxHeight: '70vh', overflow: 'auto', background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', borderRadius: '12px', padding: '12px', boxShadow: 'var(--dsw-shadow-lv3)' },
+          }, [
+            h('div', { key: 'title', style: { fontWeight: '600', marginBottom: '8px' } }, props.t('rewindTitle')),
+            candidates.length === 0 ? h('div', { key: 'empty' }, props.t('rewindEmpty')) : null,
+            ...candidates.map(c => h('button', {
+              key: c.seq, type: 'button', 'data-chat-extras-rewind-item': String(c.seq),
+              onClick: () => setRewind({ ...state, picked: c }),
+              style: { display: 'block', width: '100%', textAlign: 'left', padding: '8px', marginBottom: '4px', borderRadius: '8px', border: 'none', background: 'var(--dsw-alias-interactive-bg-hover)', color: 'inherit', cursor: 'pointer', fontFamily: 'var(--dsw-font-family)', fontSize: 'var(--dsw-font-xs-13)' },
+            }, [h('div', { key: 't', style: { fontWeight: '500' } }, c.title), h('div', { key: 'x', style: { opacity: 0.6, fontSize: '11px' } }, '#' + c.seq)]))
+          ]))
+        }

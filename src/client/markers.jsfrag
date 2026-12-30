@@ -1,0 +1,264 @@
+        // One layout pass across both panes: even annotations belonging to
+        // different messages/drafts compete for space at the same endpoint.
+        const markGroups=new Map()
+        // Keep the live draft intact while a historical prompt is edited. If
+        // more than one editor is open, follow the one last focused per pane.
+        const activeEdits=new WeakMap()
+        function focusEdit(editor) {
+          const pane=editor.closest('[data-conversation-content]')
+          if(!pane || activeEdits.get(pane)===editor) return
+          activeEdits.set(pane,editor)
+          refreshMarks()
+        }
+        function activeEdit(pane) {
+          const editor=activeEdits.get(pane)
+          if(editor && pane.contains(editor) && editor.getClientRects().length) return editor
+          return [...pane.querySelectorAll('.ce-edit')].find(el=>el.getClientRects().length)
+        }
+        let refreshMarks=()=>{}, markSerial=0
+        function registerMarks(button,records,mode,actions) {
+          const id=++markSerial
+          markGroups.set(id,{button,records,mode,actions});refreshMarks()
+          return ()=>{markGroups.delete(id);refreshMarks()}
+        }
+        // A marker belongs to a particular note in a particular destination,
+        // not to its displayed number (which can recur in another group).
+        const openMessageEditors=new WeakMap()
+        function editFromMark(note,button,mode,actions) {
+          endInspection()
+          const found=noteRange(note,button,mode!=='draft')
+          const host=button.closest('[data-conversation-content]')
+          if(!host || (!found && mode!=='sent')) return
+          // A historical row remains editable from its pill if its source is not mounted.
+          const sessionId=host.dataset.conversationSession
+          const range=found?.range.getClientRects().length ? found.range : null
+          if(range && mode==='sent') revealRange(found.source,range)
+          const state={...note,sessionId,sourceId:range?found.source.dataset.conversationSession:sessionId,editing:true,mode,
+            reselect:value=>actions.current.reselect(note,value),sourceRange:range,rect:(range||button).getBoundingClientRect(),anchor:range?anchorOf(note.id):null,
+            commit:async value=>{
+              if(!button.isConnected || !button.getClientRects().length || actions.current.locked) return false
+              const current=actions.current.records.find(r=>r.id===note.id)
+              if(!current || current.text!==note.text || current.comment!==note.comment) return false
+              if(mode==='draft') {
+                const input=inputFor(sessionId)
+                return input && changeNotes(input,note.id,value,sessionId)
+              }
+              if(mode==='edit') {actions.current.update(note.id,value);return true}
+              // Sent comments are part of a historical prompt: stage an edit,
+              // never submit a prompt or retire later turns from the marker.
+              const pencil=button.closest('[data-chat-node-key]')?.querySelector('[data-chat-extras-edit]')
+              return openMessageEditors.get(pencil)?.(pencil,{note,value,state})
+            }}
+          if(mode==='sent') actions.current.close()
+          show(state)
+        }
+        // On multi-line selections use the rightmost fragment of the first
+        // line, including adjacent bold/link runs, not the last line's bottom.
+        function markerRect(range) {
+          const rects=[...range.getClientRects()].filter(r=>r.width>0 && r.height>0)
+          const first=rects[0]
+          if(!first) return null
+          return rects.reduce((right,r)=>Math.abs(r.top-first.top)<5 && r.right>right.right ? r : right,first)
+        }
+        // Anchor to the top-right of the selected text. Never flip the
+        // badge below the line. Prefer packing leftwards at a shared endpoint.
+        const markSize=27, markGap=3
+        const touches=(a,b)=>a.left<b.right+2 && a.right>b.left-2 && a.top<b.bottom+2 && a.bottom>b.top-2
+        function markPosition(r,area,width,used,ink) {
+          const stride=markSize+markGap
+          const x=clamp(r.right-width/2,area.left+2,area.right-width-2)
+          const top=Math.floor(r.top-markSize-2)
+          if(top<area.top) return null
+          function test(left,y) {
+            left=Math.round(left)
+            const box={left,top:y,right:left+width,bottom:y+markSize}
+            if(left<area.left+1 || box.right>area.right-1 || y<area.top) return
+            if(used.some(b=>touches(box,b)) || ink.some(b=>touches(box,b))) return
+            return box
+          }
+          // In wrapped text the preceding line may occupy the whole row.
+          // Use the nearest free upper margin rather than covering that line.
+          for(let y=top;y>=Math.max(area.top,top-2*stride);y-=stride) {
+            for(let dx=0;dx<area.right-area.left;dx+=stride) {
+              const spot=test(x-dx,y)||(dx && test(x+dx,y))
+              if(spot) return spot
+            }
+            const edge=test(area.right-width-3,y)||test(area.left+3,y)
+            if(edge) return edge
+          }
+        }
+        // Reserve only the missing vertical space at the start of a block.
+        // This shifts the answer, not the text nodes or their saved offsets.
+        // Remove the space as soon as the owning markers leave the layout.
+        function markerBlock(range) {
+          const el=range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement
+          const source=el?.closest('[data-text-interaction-source]')
+          if(!source || source.hasAttribute('data-message-bubble')) return null
+          const block=el.closest('p,li,h1,h2,h3,h4,h5,h6')
+          return block && source.contains(block)?block:source
+        }
+        function reserveSpace(block,r,ink,spaces) {
+          if(!block) return
+          const box=block.getBoundingClientRect()
+          const previous=spaces.get(block)?.extra||0
+          if(r.top-box.top-previous>18) return
+          const left=r.right-markSize*1.5-markGap, right=r.right+markSize*1.5+markGap
+          let extra=0
+          for(const other of ink) {
+            if(other.bottom>r.top || other.right<left || other.left>right) continue
+            extra=Math.max(extra,Math.ceil(other.bottom+markSize+6-r.top+previous))
+          }
+          if(extra<=previous || extra>markSize+6) return
+          if(!previous) {
+            const base=parseFloat(getComputedStyle(block).paddingTop)||0
+            spaces.set(block,{base,extra})
+          }
+          const info=spaces.get(block)
+          info.extra=extra
+          block.style.setProperty('--ce-mark-padding',(info.base+extra)+'px')
+          block.setAttribute('data-ce-mark-space','')
+          return true
+        }
+        function visibleInk(root,area) {
+          const rects=[]
+          for(const el of root.querySelectorAll('[data-chat-node-key],[data-process-activity],.ce-edit,[data-message-attachments]')) {
+            const box=el.getBoundingClientRect()
+            if(!box.width || box.bottom<area.top || box.top>area.bottom) continue
+            // Include process / thinking labels above the answer, not just
+            // selectable Markdown. A number must not cover the previous line.
+            if(el.checkVisibility?.({visibilityProperty:true,opacityProperty:true})===false) continue
+            if(!el.hasAttribute('data-chat-node-key')) {rects.push(box);continue}
+            const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT), line=document.createRange()
+            let node
+            while((node=walker.nextNode())) {
+              if(!node.data.trim() || node.parentElement.checkVisibility?.({visibilityProperty:true,opacityProperty:true})===false) continue
+              line.selectNodeContents(node)
+              for(const rect of line.getClientRects()) if(rect.width && rect.height) rects.push(rect)
+            }
+          }
+          return rects
+        }
+        function MarkerLayer({t,editing}) {
+          const [marks,setMarks]=React.useState([])
+          React.useLayoutEffect(()=>{
+            let frame=0,stop=null
+            // Resolving historical selections may scan older chat turns. Reuse
+            // ranges while scrolling; layout rects are always measured afresh.
+            const ranges=new Map(),spaces=new Map()
+            const stabilize=(block,fn)=>{
+              const root=block?.closest('[data-conversation-content]'),scroll=root?.querySelector('[data-conversation-scroll]')
+              const line=block?.isConnected && block.firstChild && document.createRange()
+              if(!line||!scroll) return fn()
+              line.selectNodeContents(block)
+              const y=line.getBoundingClientRect().top
+              const result=fn()
+              const delta=line.getBoundingClientRect().top-y
+              if(delta && y<scroll.getBoundingClientRect().bottom && scroll.scrollTop>0) scroll.scrollTop+=delta
+              return result
+            }
+            const release=block=>stabilize(block,()=>{
+              block.style.removeProperty('--ce-mark-padding')
+              block.removeAttribute('data-ce-mark-space')
+              spaces.delete(block)
+            })
+            const invalidate=changes=>{
+              if(changes.some(c=>(c.target.nodeType===1?c.target:c.target.parentElement)?.closest('[data-conversation-scroll]'))) ranges.clear()
+              // A sidebar may be mounted after a cross-chat note was added.
+              for(const [r,found] of ranges) if(!found?.source.isConnected || !found.range.startContainer.isConnected) ranges.delete(r)
+            }
+            const place=()=>{
+              frame=0
+              const panes=new Map(), editors=new Map(),next=[],activeBlocks=new Set()
+              let shifted=false
+              const reviewing=new Set([...markGroups.values()].filter(g=>g.mode==='sent').map(g=>g.button.closest('[data-conversation-content]')))
+              const groups=[...markGroups].sort(([,a],[,b])=>Number(crossesPanes(a.records[0].route))-Number(crossesPanes(b.records[0].route)))
+              for(const [id,{button,records,mode,actions}] of groups) {
+                if(!button.isConnected || !button.getClientRects().length || button.closest('[inert],[hidden],[data-ce-replaced]')) continue
+                const pane=button.closest('[data-conversation-content]')
+                if(!pane) continue
+                if(!editors.has(pane)) editors.set(pane,activeEdit(pane))
+                const editor=editors.get(pane)
+                if(reviewing.has(pane) ? mode!=='sent' : editor && !editor.contains(button)) continue
+                for(const note of records) {
+                  if(!ranges.has(note)) ranges.set(note,noteRange(note,button,mode!=='draft'))
+                  const found=ranges.get(note)
+                  if(!found || !found.source.isConnected) continue
+                  const {source,range}=found
+                  const r=markerRect(range)
+                  if(!r) continue
+                  const block=markerBlock(range)
+                  if(block) activeBlocks.add(block)
+                  if(!panes.has(source)) panes.set(source,{area:bounds(source),used:[]})
+                  const pane=panes.get(source),a=pane.area
+                  if(r.bottom<a.top || r.top>a.bottom || r.right<a.left || r.left>a.right) continue
+                  pane.ink ||= visibleInk(source,a)
+                  if(!shifted && stabilize(block,()=>reserveSpace(block,r,pane.ink,spaces))) shifted=true
+                  const width=Math.max(markSize,10+String(note.n).length*7)
+                  const spot=markPosition(r,a,width,pane.used,pane.ink)
+                  if(!spot) continue
+                  pane.used.push(spot)
+                  next.push({key:id+':'+note.id,note,button,mode,actions,x:spot.left,y:spot.top,width})
+                }
+              }
+              for(const block of spaces.keys()) if(!activeBlocks.has(block)) {release(block);shifted=true}
+              if(shifted) {queue();return}
+              setMarks(prev=>prev.length===next.length && prev.every((m,i)=>m.key===next[i].key && m.note===next[i].note && m.x===next[i].x && m.y===next[i].y)?prev:next)
+            }
+            const queue=()=>{if(!frame) frame=requestAnimationFrame(place)}
+            refreshMarks=()=>{
+              ranges.clear()
+              if(!markGroups.size) {stop?.();stop=null}
+              else if(!stop) stop=watchLayout(document.body,queue,invalidate)
+              queue()
+            }
+            refreshMarks()
+            return ()=>{refreshMarks=()=>{};stop?.();cancelAnimationFrame(frame);for(const b of spaces.keys()) release(b)}
+          },[])
+          return bodyPortal(h(React.Fragment,null,marks.map(({key,note,button,mode,actions,x,y,width})=>{
+            const side=sideOrigin(note), cross=crossesPanes(note.route)
+            const route=t(side?'sideNotes':'mainNotes')+(cross?' → '+t(side?'mainNotes':'sideNotes'):'')
+            const label=route+' '+note.n+' · '+(note.comment||note.text)
+            // Use DSH's own non-interactive bubble. No native title: it
+            // would duplicate the preview and include unrelated route text.
+            const comment=note.comment?.trim()||''
+            return h(Tooltip,{key,label:comment,disabled:!comment||editing,side:'top',gap:12,delayMs:200,maxWidth:280},
+              h('button',{type:'button',className:'ce ce-mark',style:{left:x,top:y,width},
+                'data-chat-extras-annotation-mark':note.n,'data-cross':cross||undefined,'data-mode':mode,'data-note-origin':side?'side':'main','data-route':note.route,
+                'aria-label':t('editNote')+' · '+label,'aria-haspopup':'dialog',onClick:e=>{e.stopPropagation();editFromMark(note,button,mode,actions)}},note.n))
+          })))
+        }
+        let endInspection = () => {}
+        ctx.effect(()=>()=>endInspection(),'chat-extras: clear source inspection')
+        function revealRange(source,range) {
+          const area=bounds(source),rect=range.getBoundingClientRect()
+          const scroll=source.querySelector('[data-conversation-scroll]')
+          if(scroll && (rect.top<area.top+markSize+markGap+4 || rect.bottom>area.bottom-28)) {
+            const offset=rect.top-area.top-Math.max(28,(area.bottom-area.top-rect.height)/2)
+            // Smooth scrolling races the host's tail-follow reconciliation.
+            scroll.scrollTop += offset
+          }
+        }
+        function inspectNote(record,button,readOnly,historyGroup) {
+          endInspection()
+          const found=noteRange(record,button,readOnly)
+          if(!found?.range.getClientRects().length) return false
+          const {source,range}=found
+          const owner=Symbol()
+          highlight(owner,[range],sideOrigin(record))
+          revealRange(source,range)
+          const unregister=historyGroup && registerMarks(button,historyGroup.records,'sent',historyGroup.actions)
+          const finish=()=>{
+            unregister?.()
+            clearTimeout(timer);highlight(owner,[])
+            document.removeEventListener('pointerdown',outsideMark,true)
+            document.removeEventListener('keydown',finish,true)
+            endInspection=()=>{}
+          }
+          function outsideMark(e) {if(!e.target.closest?.('.ce-mark')) finish()}
+          const timer=setTimeout(finish,4000)
+          endInspection=finish
+          // A marker needs to survive pointerdown until its click is received.
+          document.addEventListener('pointerdown',outsideMark,true)
+          document.addEventListener('keydown',finish,true)
+          return true
+        }
